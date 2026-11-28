@@ -108,80 +108,52 @@ check_certbot_installed() {
     return 1
 }
 
-# ── 判断是否使用 Snap 安装的 Certbot ─────────────────────────
+# ── 判断 Certbot 是否为 Snap 版（仅用于迁移检测）─────────────────
+# Snap 版已废弃：新装机不再安装 snap；若检测到旧的 snap 版 certbot，
+# install_certbot() 会先卸载它，再装系统包版。
 certbot_uses_snap() {
     command -v snap &>/dev/null && snap list certbot >/dev/null 2>&1
 }
 
-# ── 安装并启用 snapd ─────────────────────────────────────────
-install_snapd() {
-    log_step "安装 snapd..."
+# ── 卸载 Snap 版 Certbot（迁移用，不动 snapd 本身）───────────────
+remove_snap_certbot() {
+    command -v snap &>/dev/null || return 0
+    snap list certbot >/dev/null 2>&1 || return 0
+    log_step "检测到旧的 Snap 版 Certbot，正在卸载并迁移到系统包版..."
+    snap remove certbot-dns-cloudflare >/dev/null 2>&1 || true
+    snap remove certbot >/dev/null 2>&1 || true
+    # 删掉 snap 安装时建的软链，避免残留链指向已不存在的 /snap/bin/certbot
+    [[ -L /usr/local/bin/certbot ]] && rm -f /usr/local/bin/certbot
+}
+
+# ── 用系统包安装 Certbot + CF 插件（主路径）─────────────────────
+# RHEL 系（CentOS/Rocky/AlmaLinux/Fedora）：EPEL 提供 certbot 5.x 与
+# python3-certbot-dns-cloudflare；Debian/Ubuntu：apt 自带同名包。
+install_certbot_system() {
+    log_step "使用系统包安装 Certbot + Cloudflare 插件..."
 
     case "$OS_ID" in
-        ubuntu|debian)
-            $PKG_INSTALL snapd -y >/dev/null 2>&1
-            ;;
         centos|rhel|rocky|almalinux|fedora)
             $PKG_INSTALL epel-release -y >/dev/null 2>&1 || true
-            $PKG_INSTALL snapd -y >/dev/null 2>&1
+            $PKG_INSTALL certbot python3-certbot-dns-cloudflare -y >/dev/null 2>&1
+            ;;
+        ubuntu|debian)
+            $PKG_INSTALL certbot python3-certbot-dns-cloudflare -y >/dev/null 2>&1
             ;;
         *)
             return 1
             ;;
     esac
 
-    systemctl enable --now snapd.socket >/dev/null 2>&1
-    systemctl enable --now snapd.seeded.service >/dev/null 2>&1 || true
-    [[ -e /snap ]] || ln -s /var/lib/snapd/snap /snap
-
-    for _ in {1..10}; do
-        if command -v snap &>/dev/null; then
-            return 0
-        fi
-        sleep 1
-    done
-
-    return 1
+    command -v certbot &>/dev/null || return 1
+    # 插件必须真的能被 certbot 认到，光装了包不够
+    certbot plugins 2>/dev/null | grep -q "dns-cloudflare" || return 1
+    return 0
 }
 
-# ── 移除旧版 Certbot 包 ─────────────────────────────────────
-remove_legacy_certbot() {
-    case "$OS_ID" in
-        ubuntu|debian)
-            apt-get remove -y certbot python3-certbot-dns-cloudflare \
-                >/dev/null 2>&1 || true
-            ;;
-        centos|rhel|rocky|almalinux|fedora)
-            dnf remove -y certbot python3-certbot-dns-cloudflare \
-                >/dev/null 2>&1 || true
-            yum remove -y certbot python3-certbot-dns-cloudflare \
-                >/dev/null 2>&1 || true
-            ;;
-    esac
-}
-
-# ── 使用 Snap 安装 Certbot + CF 插件 ────────────────────────
-install_certbot_snap() {
-    install_snapd || return 1
-
-    log_step "使用 Snap 安装最新 Certbot..."
-    remove_legacy_certbot
-
-    snap install core >/dev/null 2>&1 || true
-    snap refresh core >/dev/null 2>&1 || true
-    snap install --classic certbot >/dev/null 2>&1 || \
-        snap refresh certbot >/dev/null 2>&1
-    snap set certbot trust-plugin-with-root=ok >/dev/null 2>&1 || true
-    snap install certbot-dns-cloudflare >/dev/null 2>&1 || \
-        snap refresh certbot-dns-cloudflare >/dev/null 2>&1
-
-    ln -sfn /snap/bin/certbot /usr/local/bin/certbot
-    command -v certbot &>/dev/null
-}
-
-# ── 旧方案回退安装 ───────────────────────────────────────────
-install_certbot_legacy() {
-    log_warn "Snap 安装失败，回退到系统/PIP 方式安装 Certbot"
+# ── PIP 回退安装（仅系统包不可用时）─────────────────────────────
+install_certbot_pip() {
+    log_warn "系统包安装失败，回退到 PIP 方式安装 Certbot"
 
     case "$OS_ID" in
         ubuntu|debian)
@@ -193,43 +165,47 @@ install_certbot_legacy() {
         centos|rhel|rocky|almalinux|fedora)
             $PKG_INSTALL python3-pip -y >/dev/null 2>&1
             pip3 install certbot certbot-dns-cloudflare \
-                >/dev/null 2>&1 || \
-            $PKG_INSTALL certbot python3-certbot-dns-cloudflare \
-                -y >/dev/null 2>&1
+                >/dev/null 2>&1
             ;;
     esac
+    command -v certbot &>/dev/null
 }
 
-# ── 安装 Certbot + CF 插件 ───────────────────────────────────
+# ── 安装 Certbot + CF 插件 ───────────────────────────────────────
 update_certbot_deps() {
     log_step "========== Certbot 依赖检查/更新 =========="
 
-    if certbot_uses_snap; then
-        log_info "检测到 snap 版 certbot，刷新插件..."
-        snap refresh certbot 2>/dev/null || true
-        snap refresh certbot-dns-cloudflare 2>/dev/null || true
-        snap install certbot-dns-cloudflare 2>/dev/null || true
-        log_info "snap 插件更新完成"
+    # pip 装的 certbot 在 /usr/local/bin，系统包的在 /usr/bin，按路径区分升级方式
+    if [[ "$(command -v certbot 2>/dev/null)" == /usr/local/bin/* ]]; then
+        log_info "检测到 PIP 版 certbot，升级插件..."
+        pip3 install --upgrade certbot certbot-dns-cloudflare \
+            --break-system-packages >/dev/null 2>&1 || \
+        pip3 install --upgrade certbot certbot-dns-cloudflare >/dev/null 2>&1
     else
-        log_info "检测到传统版 certbot，更新插件..."
-        pip3 install --upgrade certbot certbot-dns-cloudflare 2>/dev/null \
-            || $PKG_INSTALL certbot python3-certbot-dns-cloudflare
-        log_info "传统插件更新完成"
+        log_info "检测到系统包版 certbot，升级插件..."
+        install_certbot_system >/dev/null 2>&1 || \
+            $PKG_INSTALL certbot python3-certbot-dns-cloudflare -y >/dev/null 2>&1
     fi
+    log_info "插件更新完成"
 
     certbot --version 2>&1 | grep -v "^$" | head -3
 }
 
 install_certbot() {
     if check_certbot_installed; then
-        log_info "Certbot 已安装，跳过"
-        return 0
+        if certbot_uses_snap; then
+            # 旧机器：snap 版先卸载，再装系统包版，不直接跳过
+            remove_snap_certbot
+        else
+            log_info "Certbot 已安装，跳过"
+            return 0
+        fi
     fi
 
     log_step "安装 Certbot + Cloudflare 插件..."
 
-    if ! install_certbot_snap; then
-        install_certbot_legacy
+    if ! install_certbot_system; then
+        install_certbot_pip
     fi
 
     if ! command -v certbot &>/dev/null; then
@@ -239,9 +215,9 @@ install_certbot() {
 
     log_info "Certbot 安装完成: $(certbot --version 2>&1)"
     if certbot_uses_snap; then
-        log_info "当前使用 Snap 版 Certbot（官方推荐）"
+        log_warn "仍检测到 Snap 版 Certbot，迁移未完成"
     else
-        log_warn "当前未使用 Snap 版 Certbot，后续仍可能受系统 Python 版本影响"
+        log_info "当前使用系统包版 Certbot（dnf/apt，EPEL）"
     fi
 }
 
@@ -1923,9 +1899,15 @@ HOOK
     # 清理旧版本遗留的重复 hook（功能已被上面的脚本覆盖）
     rm -f /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
 
-    if certbot_uses_snap; then
+    # 系统包自带 timer 优先：RHEL/EPEL 是 certbot-renew.timer，
+    # Debian/Ubuntu 是 certbot.timer；都没有才回落到 crontab。
+    if systemctl enable --now certbot-renew.timer >/dev/null 2>&1; then
         crontab -l 2>/dev/null | grep -v certbot | crontab - || true
-        log_info "自动续期配置完成（使用 Snap 自带 timer）"
+        log_info "自动续期配置完成（使用 certbot-renew.timer）"
+        log_info "可用 systemctl list-timers | grep certbot 查看续期计划"
+    elif systemctl enable --now certbot.timer >/dev/null 2>&1; then
+        crontab -l 2>/dev/null | grep -v certbot | crontab - || true
+        log_info "自动续期配置完成（使用 certbot.timer）"
         log_info "可用 systemctl list-timers | grep certbot 查看续期计划"
     else
         (crontab -l 2>/dev/null | grep -v certbot; \
