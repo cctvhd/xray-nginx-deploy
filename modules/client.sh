@@ -283,7 +283,7 @@ print(urllib.parse.quote('${XHTTP_PATH}'))
     _hn=$(hostname -s 2>/dev/null || echo "server")
     XHTTP_REALITY_URL="vless://${XRAY_UUID}@${reality_host}:443?\
 path=${path_encoded}\
-&mode=stream-one\
+&mode=auto\
 &type=xhttp\
 &encryption=none\
 &fp=chrome\

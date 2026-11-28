@@ -1506,9 +1506,10 @@ generate_xray_config() {
                         },
 XHTTPFB
     }
-    # 8325 是 Reality 直连：服务端 mode 明确写 stream-one，不要写 auto。
-    # auto 只是字段默认值，Reality 下实际生效的也是 stream-one，
-    # 且客户端订阅链接（client.sh）固定就是 stream-one，两边对齐。
+    # 两个 XHTTP 入站服务端 mode 都写 auto（用户要求：服务端客户端都 auto）。
+    # 客户端 auto + Reality 时实际按 stream-one 拨号（Xray dialer.go），
+    # 服务端 auto 接受 stream-one / stream-up / packet-up 任意一种（hub.go），
+    # 所以 auto 与 stream-one 在直连上效果相同，且服务端更宽松。
     _xhttp_inbound_json() {
         # 8325 入站（vless-xhttp-reality）。8320 结束符已去尾逗号，此处带前导逗号补分隔。
         [[ -n "${XHTTP_REALITY_DOMAIN:-}" ]] || return 0
@@ -1528,7 +1529,7 @@ XHTTPFB
                 "security": "reality",
                 "xhttpSettings": {
                     "path": "${XHTTP_PATH}",
-                    "mode": "stream-one",
+                    "mode": "auto",
                     "extra": {
                         "xPaddingBytes":        "${x_padding}",
                         "scStreamUpServerSecs": "20-80"
