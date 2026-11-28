@@ -185,11 +185,14 @@ init_trust_anchor() {
 
     if [[ ! -s /var/lib/unbound/root.key ]]; then
         unbound-anchor -a /var/lib/unbound/root.key 2>/dev/null || true
-        chown unbound:unbound /var/lib/unbound/root.key 2>/dev/null || true
         log_info "root.key 已生成"
     else
-        log_info "root.key 已存在，跳过生成"
+        # 已存在也刷新一次：信任锚会过期/轮换，旧锚会让验证全失败。
+        unbound-anchor -a /var/lib/unbound/root.key 2>/dev/null || true
+        log_info "root.key 已存在，已刷新"
     fi
+    # auto-trust-anchor-file 运行时会更新该文件，unbound 用户必须可写
+    chown unbound:unbound /var/lib/unbound/root.key 2>/dev/null || true
 }
 
 sanitize_unbound_service_name() {
@@ -395,11 +398,12 @@ ${iface_ipv6}
     hide-trustanchor: yes
 
     # === DNSSEC ===
+    # 本地验证需两件同时成立，缺一不可：信任锚（auto-trust-anchor-file，
+    # 由 init_trust_anchor() 用 unbound-anchor 生成/刷新）+ validator 模块
+    # （module-config 里的 validator）。只加信任锚不加载 validator 是假开启；
+    # 只改 module-config 不重启也加载不了——reload 不能新增模块，必须 restart。
     # chroot: "" 确保路径从系统根目录解析，不受 directory 影响
-    # auto-trust-anchor-file 已禁用：AlmaLinux/RHEL 上 root.key 初始化
-    # 不可靠，启用后 DNSSEC 验证失败会导致全部查询返回 SERVFAIL。
-    # 如需 DNSSEC 请手动执行: unbound-anchor -a /var/lib/unbound/root.key
-    # auto-trust-anchor-file: "/var/lib/unbound/root.key"
+    auto-trust-anchor-file: "/var/lib/unbound/root.key"
     root-hints: "/etc/unbound/root.hints"
 
     # === 过期缓存容错（RFC 8767 stale-while-revalidate）===
@@ -416,7 +420,8 @@ ${sec_exp_reply}
     chroot: ""
     pidfile: "/run/unbound.pid"
     use-systemd: yes
-    module-config: "iterator"
+    # 顺序：validator 在前，iterator 在后；改动后必须 restart，不能 reload
+    module-config: "validator iterator"
 
     # === 加载扩展配置 ===
     include: "/etc/unbound/conf.d/*.conf"
@@ -541,8 +546,10 @@ remove_root_update_job() {
 start_unbound() {
     log_step "启动 Unbound 服务..."
 
-    systemctl disable --now unbound-anchor.service 2>/dev/null || true
-    systemctl mask    unbound-anchor.service        2>/dev/null || true
+    # unbound-anchor.service/timer 负责刷新 root.key，不再 mask；
+    # auto-trust-anchor-file 本身也会在运行中更新信任锚，两者互为备份。
+    systemctl unmask unbound-anchor.service 2>/dev/null || true
+    systemctl enable unbound-anchor.timer 2>/dev/null || true
 
     if ! unbound-checkconf >/dev/null 2>&1; then
         log_error "配置验证失败"
@@ -585,9 +592,25 @@ verify_unbound() {
             log_warn "解析失败: $domain"
         fi
     done
+
+    # DNSSEC 验证信号：只有本地 validator 才能产生 AD 标志；上游也能返回
+    # SERVFAIL，所以 dnssec-failed.org 的 SERVFAIL 不能单独当证据，必须和
+    # AD 标志一起看。两者缺一，都说明本地验证没真正生效。
+    if dig @127.0.0.1 cloudflare.com A +dnssec +time=5 2>/dev/null | grep -qE "flags:.*\bad\b"; then
+        log_info "DNSSEC 本地验证生效（回答含 AD 标志）"
+    else
+        log_warn "DNSSEC 未生效：回答无 AD 标志（validator 可能未加载）"
+    fi
+    if dig @127.0.0.1 dnssec-failed.org A +time=5 2>/dev/null | grep -q "status: SERVFAIL"; then
+        log_info "坏签名域名已拦截（dnssec-failed.org SERVFAIL）"
+    else
+        log_warn "dnssec-failed.org 未返回 SERVFAIL，DNSSEC 验证可能未生效"
+    fi
 }
 
 # ── 供 install.sh 调用的刷新函数 ─────────────────────────────
+# 注意：改动 module-config 等启动期配置后必须用 restart，不能用
+# unbound-control reload——reload 只能重读部分配置，新增模块会报错并停机。
 refresh_unbound_generated_config() {
     generate_unbound_config && systemctl restart unbound 2>/dev/null || return 1
     sleep 2
