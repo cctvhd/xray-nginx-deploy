@@ -54,46 +54,6 @@ load_existing_params() {
         [[ -n "${XHTTP_DOMAIN:-}" ]] || \
             XHTTP_DOMAIN=$(grep -oP '"host":\s*"\K[^"]+' "$xray_config" | head -1)
         XHTTP_PADDING=$(grep -oP '"xPaddingBytes":\s*"\K[^"]+' "$xray_config" | head -1 || true)
-        # ── 可选：CDN 节点 xhttp 的 xmux（默认不启用，高延迟线路可按需手动填入客户端 XHTTP Extra）──
-        #    规则：五项必须写全；hKeepAlivePeriod 是整数，不能写范围；不能与 maxConnections 同用
-        #    A 组:
-        #    {
-        #      "xmux": {
-        #        "maxConcurrency": "16-32",
-        #        "cMaxReuseTimes": 0,
-        #        "hMaxRequestTimes": "600-900",
-        #        "hMaxReusableSecs": "1800-3000",
-        #        "hKeepAlivePeriod": 30
-        #      }
-        #    }
-        #    B 组:
-        #    {
-        #      "xmux": {
-        #        "maxConcurrency": "8-16",
-        #        "cMaxReuseTimes": 0,
-        #        "hMaxRequestTimes": "300-600",
-        #        "hMaxReusableSecs": "900-1800",
-        #        "hKeepAlivePeriod": 30
-        #      }
-        #    }
-        #    vless-xhttp-reality 节点不需要填 Extra
-        XHTTP_EXTRA_JSON=$(python3 -c "
-import json
-# 仅导出客户端有意义的字段：enc / xPaddingBytes / xmux
-# 服务端 extra 中的 scStreamUpServerSecs（上行流时长）与 headers（响应头）
-# 仅服务端使用；新版 Xray-core 客户端默认动态 Chrome UA，无需 headers
-CLIENT_KEYS = ('enc', 'xPaddingBytes', 'xmux')
-with open('${xray_config}') as f:
-    c = json.load(f)
-for inb in c.get('inbounds', []):
-    xs = inb.get('streamSettings', {})
-    if xs.get('network') == 'xhttp':
-        xhs = xs.get('xhttpSettings', {})
-        extra = xhs.get('extra', {})
-        client_extra = {k: extra[k] for k in CLIENT_KEYS if k in extra}
-        print(json.dumps(client_extra, indent=2, ensure_ascii=False) if client_extra else '')
-        break
-" 2>/dev/null || echo '')
 
         # 读取第一个非空 shortId
         [[ -n "${REALITY_SHORT_ID:-}" ]] || REALITY_SHORT_ID=$(python3 -c "
@@ -182,6 +142,31 @@ for inb in c['inbounds']:
 
     XHTTP_PADDING="${XHTTP_PADDING:-100-300}"
 
+    # 客户端 XHTTP Extra（集中生成，两个 xhttp 节点共用）：
+    #   xPaddingBytes 与服务端 live 配置同步（服务端 extra 里客户端有意义的只有这一项；
+    #   scStreamUpServerSecs 是服务端上行流时长、headers 是服务端响应头，客户端不填）。
+    #   CDN 节点 extra = xmux（客户端多路复用，仅客户端生效）+ xPaddingBytes；
+    #   直连 reality 节点 extra = 只有 xPaddingBytes，不加 xmux（直连加 xmux 会断流）。
+    #   xmux 规则：五项必须写全；hKeepAlivePeriod 是整数，不能写范围；不能与 maxConnections 同用。
+    #   A 组（默认）：maxConcurrency 16-32 / hMaxRequestTimes 600-900 / hMaxReusableSecs 1800-3000。
+    read -r XHTTP_EXTRA_CDN_JSON XHTTP_EXTRA_CDN_ENC XHTTP_EXTRA_REALITY_JSON XHTTP_EXTRA_REALITY_ENC < <(python3 -c "
+import json, urllib.parse
+pad = '${XHTTP_PADDING}'
+xmux = {'maxConcurrency': '16-32', 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000', 'hKeepAlivePeriod': 30}
+cdn = {'xmux': xmux, 'xPaddingBytes': pad}
+real = {'xPaddingBytes': pad}
+for obj in (cdn, real):
+    s = json.dumps(obj, separators=(',', ':'))
+    print(s, urllib.parse.quote(s, safe=''), end=' ')
+" 2>/dev/null || true)
+    if [[ -z "${XHTTP_EXTRA_CDN_ENC:-}" ]]; then
+        # python 失败时的兜底（padding 取默认值）
+        XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-300"}'
+        XHTTP_EXTRA_CDN_ENC='%7B%22xmux%22%3A%7B%22maxConcurrency%22%3A%2216-32%22%2C%22cMaxReuseTimes%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%2C%22hKeepAlivePeriod%22%3A30%7D%2C%22xPaddingBytes%22%3A%22100-300%22%7D'
+        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-300"}'
+        XHTTP_EXTRA_REALITY_ENC='%7B%22xPaddingBytes%22%3A%22100-300%22%7D'
+    fi
+
     # CDN 节点分享链接的 encryption 参数（字符均为 URI 安全字符，无需编码）
     VLESS_ENC_PARAM=""
     if [[ -n "${VLESS_ENC_CLIENT:-}" ]]; then
@@ -213,7 +198,7 @@ print(urllib.parse.quote('${XHTTP_PATH}'))
     _hn=$(hostname -s 2>/dev/null || echo "server")
     # 客户端 xhttp 优化参数（仅客户端生效，服务端无需配置）：
     #   mode=auto：跟随 CDN 回落方式自动切换 stream-up / stream-one / packet-up
-    #   extra={"xmux":{...}}：XHTTP 多路复用，高延迟线路按需调整并发/复用窗口
+    #   extra={"xmux":{...},"xPaddingBytes":"..."}：xmux 多路复用（仅客户端生效）+ xPaddingBytes（与服务端同步）
     XHTTP_URL="vless://${XRAY_UUID}@${XHTTP_DOMAIN}:443?\
 encryption=${VLESS_ENC_PARAM:-none}\
 &security=tls\
@@ -223,7 +208,7 @@ encryption=${VLESS_ENC_PARAM:-none}\
 &path=${path_encoded}\
 &host=${XHTTP_DOMAIN}\
 &mode=auto\
-&extra=%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%20%2216-32%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D\
+&extra=${XHTTP_EXTRA_CDN_ENC}\
 #$(python3 -c "import urllib.parse; print(urllib.parse.quote('vless-xhttp-${_hn}'))" 2>/dev/null)"
 }
 
@@ -306,6 +291,7 @@ path=${path_encoded}\
 &sid=${REALITY_SHORT_ID}\
 &security=reality\
 &sni=${_xhttp_r_sni}\
+&extra=${XHTTP_EXTRA_REALITY_ENC}\
 #$(python3 -c "import urllib.parse; print(urllib.parse.quote('vless-xhttp-reality-${_hn}'))" 2>/dev/null)"
 }
 
@@ -550,15 +536,15 @@ show_client_links() {
         echo -e "${GREEN}[xhttp CDN]${NC}"
         echo "$XHTTP_URL"
         echo ""
-        echo "XHTTP Extra:"
-        echo "$XHTTP_EXTRA_JSON"
+        echo "XHTTP Extra (已在链接中）:"
+        echo "$XHTTP_EXTRA_CDN_JSON"
         echo ""
         {
             echo "# xhttp CDN"
             echo "$XHTTP_URL"
             echo ""
-            echo "# xhttp Extra 参数（v2rayN XHTTP Extra 填入）"
-            echo "$XHTTP_EXTRA_JSON"
+            echo "# xhttp Extra 参数（v2rayN XHTTP Extra 填入，已在链接中）"
+            echo "$XHTTP_EXTRA_CDN_JSON"
             echo ""
         } >> "$output_file"
     fi
@@ -580,9 +566,15 @@ show_client_links() {
         echo -e "${GREEN}[XHTTP-Reality 直连]${NC}"
         echo "$XHTTP_REALITY_URL"
         echo ""
+        echo "XHTTP Extra (已在链接中）:"
+        echo "$XHTTP_EXTRA_REALITY_JSON"
+        echo ""
         {
             echo "# XHTTP-Reality 直连"
             echo "$XHTTP_REALITY_URL"
+            echo ""
+            echo "# XHTTP Extra 参数（v2rayN XHTTP Extra 填入，已在链接中）"
+            echo "$XHTTP_EXTRA_REALITY_JSON"
             echo ""
         } >> "$output_file"
     fi
