@@ -1,0 +1,778 @@
+#!/usr/bin/env bash
+# ============================================================
+# modules/hysteria2.sh
+# Hysteria2 安装 & 配置模块
+# 参考: server-audit/hy2.sh — 拥塞控制 / 混淆 / 伪装 / 端口跳跃 / 出站
+# ============================================================
+
+install_hysteria2() {
+    log_step "安装 Hysteria2（官方脚本 https://get.hy2.sh/）..."
+
+    bash <(curl -fsSL https://get.hy2.sh/)
+
+    if ! command -v hysteria &>/dev/null; then
+        log_error "Hysteria2 安装失败"
+        exit 1
+    fi
+
+    # 官方脚本默认会 enable+start hysteria-server.service，
+    # 配置模块实现前先停止，避免空配置运行
+    systemctl stop hysteria-server.service 2>/dev/null || true
+
+    local hy_ver
+    hy_ver=$(hysteria version 2>&1 | grep -oP '[\d.]+' | head -1)
+    log_info "Hysteria2 安装成功: v${hy_ver}"
+
+    # 下载 GeoIP/GeoSite 数据库（供 ACL 使用）
+    mkdir -p /var/lib/hysteria
+    local GEO_BASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
+    if curl -fsSL "${GEO_BASE}/geoip.dat" -o /var/lib/hysteria/geoip.dat; then
+        log_info "geoip.dat 下载完成"
+    else
+        log_warn "geoip.dat 下载失败，请手动下载后放置到 /var/lib/hysteria/"
+        log_warn "  curl -fsSL ${GEO_BASE}/geoip.dat -o /var/lib/hysteria/geoip.dat"
+    fi
+    if curl -fsSL "${GEO_BASE}/geosite.dat" -o /var/lib/hysteria/geosite.dat; then
+        log_info "geosite.dat 下载完成"
+    else
+        log_warn "geosite.dat 下载失败，请手动下载后放置到 /var/lib/hysteria/"
+        log_warn "  curl -fsSL ${GEO_BASE}/geosite.dat -o /var/lib/hysteria/geosite.dat"
+    fi
+    chown -R hysteria:hysteria /var/lib/hysteria
+    chmod 644 /var/lib/hysteria/*.dat 2>/dev/null || true
+}
+
+# 统一 read 封装：configure_hysteria2 里所有交互式读取都经这里。读不到输入
+# （EOF / 非交互模式，如 `echo "" | ./install.sh`）时不是静默落默认值继续往下
+# 跑——那会一路把所有选项落默认、重写 config.yaml 并重启服务，打挂所有现有
+# 客户端（F5）——而是大声中止：未改任何配置、未重启服务。
+# ⚠️ 必须 exit 而非 return：configure_hysteria2 被 run_hysteria2 直接调用且
+#    不检查返回码，return 会漏到「安装 & 配置完成」的假成功日志。
+_read_hysteria2() {
+    local _prompt="$1" _var="$2"
+    if ! read -rp "$_prompt" "$_var"; then
+        log_error "读取输入失败（EOF / 非交互模式）：已中止，未改动任何配置、未重启服务"
+        exit 1
+    fi
+}
+
+configure_hysteria2() {
+    log_step "配置 Hysteria2..."
+
+    # ── 0. 生成 UUID ────────────────────────────────────────
+    local _uuid
+    _uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || {
+        dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'
+        echo
+    })
+
+    # ── 1. 域名（从 state 自动读取，不再交互询问）────────
+    local HY2_DOMAIN
+    HY2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
+
+    if [[ -z "${HY2_DOMAIN}" ]]; then
+        log_error "Hysteria2 域名未配置，请先执行步骤 4（SSL 证书）添加域名并分配协议"
+        exit 1
+    fi
+
+    # 规则 1（2026-10-02）：此处原有 save_state "HYSTERIA2_DOMAIN" —— 原样写回，冗余，删除。
+    log_info "Hysteria2 域名: ${HY2_DOMAIN}"
+
+    # ── 2. 证书路径（三段式：域名 cert → 根域 cert → 手动输入）────
+    local root_domain HY2_CERT HY2_KEY
+    root_domain=$(echo "$HY2_DOMAIN" | awk -F. '{print $(NF-1)"."$NF}')
+
+    if [[ -f "/etc/letsencrypt/live/${HY2_DOMAIN}/fullchain.pem" ]]; then
+        HY2_CERT="/etc/letsencrypt/live/${HY2_DOMAIN}/fullchain.pem"
+        HY2_KEY="/etc/letsencrypt/live/${HY2_DOMAIN}/privkey.pem"
+    elif [[ -f "/etc/letsencrypt/live/${root_domain}/fullchain.pem" ]]; then
+        HY2_CERT="/etc/letsencrypt/live/${root_domain}/fullchain.pem"
+        HY2_KEY="/etc/letsencrypt/live/${root_domain}/privkey.pem"
+    else
+        _read_hysteria2 "证书路径 fullchain.pem: " HY2_CERT
+        _read_hysteria2 "私钥路径 privkey.pem:   " HY2_KEY
+    fi
+
+    log_info "证书: ${HY2_CERT}"
+    log_info "私钥: ${HY2_KEY}"
+
+    # ── 3. 端口 ──────────────────────────────────────────────
+    local HY2_PORT
+    HY2_PORT=$(get_state "HYSTERIA2_PORT")
+    if [[ -z "${HY2_PORT}" ]]; then
+        _read_hysteria2 "Hysteria2 端口 [默认: 443]: " HY2_PORT
+        HY2_PORT="${HY2_PORT:-443}"
+        save_state "HYSTERIA2_PORT" "${HY2_PORT}"
+        log_info "端口: ${HY2_PORT}"
+    else
+        log_info "复用已配置端口: ${HY2_PORT}"
+    fi
+
+    # ── 4. 密码 ──────────────────────────────────────────────
+    local HY2_PASS
+    HY2_PASS=$(get_state "HYSTERIA2_PASSWORD")
+    if [[ -z "${HY2_PASS}" ]]; then
+        HY2_PASS=$(openssl rand -base64 18)
+        save_state "HYSTERIA2_PASSWORD" "${HY2_PASS}"
+        log_info "已生成新密码"
+    else
+        log_info "复用已有密码"
+    fi
+
+    # ── 5. 拥塞控制（参考 hy2.sh: 1397-1457）─────────────────
+    # 默认 Brutal（激进），可选 BBR / Reno
+    local congestion_mode congestion_type bbr_profile
+    local ignore_client_bandwidth delay download upload
+
+    echo ""
+    echo "请选择拥塞控制模式:"
+    echo "  1. Brutal (默认，Hysteria2 专属，固定速率，恶劣网络首选)"
+    echo "  2. BBR (均衡，兼容性好)"
+    echo "  3. Reno (保守，最稳)"
+    _read_hysteria2 "输入序号 [1-3，默认 1]: " congestion_num
+    case "${congestion_num}" in
+        2)
+            congestion_mode="bbr"
+            congestion_type="bbr"
+            ignore_client_bandwidth="true"
+            echo "BBR 预设等级:"
+            echo "  1. conservative (保守)"
+            echo "  2. standard (默认/均衡)"
+            echo "  3. aggressive (激进)"
+            _read_hysteria2 "输入序号 [1-3，默认 2]: " bbr_num
+            case "${bbr_num}" in
+                1) bbr_profile="conservative" ;;
+                3) bbr_profile="aggressive" ;;
+                *) bbr_profile="standard" ;;
+            esac
+            log_info "拥塞控制: BBR / ${bbr_profile}"
+            save_state "HYSTERIA2_CONGESTION" "bbr"
+            save_state "HYSTERIA2_UPLOAD" ""
+            save_state "HYSTERIA2_DOWNLOAD" ""
+            ;;
+        3)
+            congestion_mode="reno"
+            congestion_type="reno"
+            ignore_client_bandwidth="true"
+            log_info "拥塞控制: Reno"
+            save_state "HYSTERIA2_CONGESTION" "reno"
+            save_state "HYSTERIA2_UPLOAD" ""
+            save_state "HYSTERIA2_DOWNLOAD" ""
+            ;;
+        *)
+            congestion_mode="brutal"
+            congestion_type=""
+            ignore_client_bandwidth="false"
+            _read_hysteria2 "到服务器的平均延迟 (ms) [默认: 200]: " delay
+            delay="${delay:-200}"
+            _read_hysteria2 "期望下行速度 (mbps) [默认: 50]: " download
+            download="${download:-50}"
+            _read_hysteria2 "期望上行速度 (mbps) [默认: 10]: " upload
+            upload="${upload:-10}"
+            log_info "拥塞控制: Brutal / delay=${delay}ms dl=${download}mbps ul=${upload}mbps"
+            save_state "HYSTERIA2_CONGESTION" "brutal"
+            save_state "HYSTERIA2_UPLOAD" "${upload}"
+            save_state "HYSTERIA2_DOWNLOAD" "${download}"
+            ;;
+    esac
+
+    # ── 6. QUIC 窗口参数（参考 hy2.sh: 1608-1618）────────────
+    # Brutal 模式：根据 BDP 计算；BBR/Reno：不设置，由 Hysteria 自行管理
+    local init_stream max_stream init_conn max_conn
+    local max_CRW=0
+
+    if [[ "${congestion_mode}" == "brutal" ]]; then
+        # 带宽冗余 ×1.10 (参考 hy2.sh: line 1562-1563)
+        local brutal_dl=$(( download + download / 10 ))
+        local brutal_ul=$(( upload + upload / 10 ))
+        # CRW = 延迟(s) × 带宽(bps) × 2 (参考 hy2.sh: line 1566)
+        local CRW=$(( delay * brutal_dl * 1000000 / 1000 * 2 ))
+        local SRW=$(( CRW / 5 * 2 ))
+        init_stream=$(( SRW ))
+        max_stream=$(( SRW * 3 / 2 ))
+        init_conn=$(( CRW ))
+        max_conn=$(( CRW * 3 / 2 ))
+        max_CRW=$(( CRW * 3 / 2 ))
+        log_info "QUIC 窗口: stream=${init_stream}/${max_stream} conn=${init_conn}/${max_conn}"
+    else
+        # BBR/Reno 不设置 QUIC 窗口（参考 hy2.sh: line 1614 del quic.*），
+        # 否则固定值会限制 BBR 的吞吐能力
+        log_info "QUIC 窗口: 由 Hysteria2 自行管理"
+    fi
+
+    # ── 7. 伪装模式（不使用 / ECH / 混淆，四选一，互斥）───────
+    # ECH 与 obfs 是互斥的替代方案而非可叠加的开关：obfs 已把整包
+    # 混淆成无特征随机字节，SNI 本就不出现在明文里，再叠 ECH 零收益
+    # （官方文档：ECH matters in bare mode ... ECH adds nothing）。
+    local obfs_status obfs_type obfs_pass ech_public
+    obfs_status="false"; obfs_type=""; obfs_pass=""
+    ech_public=""
+    echo ""
+    echo "伪装模式?"
+    echo "  1. 不使用 (默认，性能最好)"
+    echo "  2. ECH - 裸连接 + 加密 ClientHello，对中间盒隐藏真实 SNI"
+    echo "  3. salamander - 将数据包混淆为无特征随机字节"
+    echo "  4. gecko (实验性) - 在 salamander 基础上额外拆分 QUIC 握手包为随机分片，抗 DPI 检测更强"
+    _read_hysteria2 "输入序号 [1-4，默认 1]: " obfs_num
+    if [[ "${obfs_num}" == "2" ]]; then
+        mkdir -p /etc/hysteria
+        ech_public="$(get_state "HYSTERIA2_ECH_PUBLIC")"
+
+        if [[ -s /etc/hysteria/ech.pem ]]; then
+            # 密钥一旦变化，所有已配 ECH 的客户端立即断连（客户端 ECH
+            # 失败即硬失败，不降级），故已存在就原样复用，绝不自动轮换。
+            save_state "HYSTERIA2_OBFS" ""
+            log_info "复用已有 ECH 密钥 /etc/hysteria/ech.pem (不轮换，外层 SNI: ${ech_public:-未记录})"
+        else
+            save_state "HYSTERIA2_OBFS" ""
+            # 外层明文 SNI —— ECH 对中间盒可见的假名。以下候选均已实测
+            # 响应头带 alt-svc: h3（本机无 --http3，只能取这个间接信号），
+            # 且已排除在常见审查环境下自身被封锁的域名（用被墙域名做
+            # 外层 SNI 等于自曝）。
+            local -a _ech_names=(
+                www.cloudflare.com
+                cdn.jsdelivr.net
+                www.amazon.com
+                www.samsung.com
+                www.akamai.com
+            )
+            echo ""
+            echo "外层明文 SNI —— 中间盒只能看到这个名字，需确实跑 HTTP/3:"
+            local _n
+            for _n in "${_ech_names[@]}"; do
+                echo "    - ${_n}"
+            done
+            # 每台机器随机取默认值，避免部署出去的机器外层 SNI 全都一样
+            local _ech_default="${_ech_names[$(( RANDOM % ${#_ech_names[@]} ))]}"
+            local _ech_input
+            _read_hysteria2 "外层 SNI [回车采用随机候选: ${_ech_default}]: " _ech_input
+            ech_public="${_ech_input:-${_ech_default}}"
+
+            # 软校验：只告警不拦截。脚本也测不了该域名在目标网络是否可达
+            # （本机出口在国外），可达性须由运维自行确认。
+            if [[ ! "${ech_public}" =~ ^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]]; then
+                log_warn "「${ech_public}」格式不像合法域名，仍按输入使用"
+            fi
+            if curl -sSI --max-time 8 "https://${ech_public}" 2>/dev/null | grep -i '^alt-svc' | grep -qi 'h3'; then
+                log_info "已确认 ${ech_public} 广告 HTTP/3"
+            else
+                log_warn "${ech_public} 未探测到 HTTP/3 广告（可能不支持 H3，也可能是本机网络/curl 限制）——不阻断，请确认其在目标网络可用"
+            fi
+
+            # 生成密钥：优先 hysteria 自带子命令（2.12.3+），它不可用**或
+            # 没产出文件**都回退 sing-box（输出格式同构：ECH CONFIGS +
+            # ECH KEYS 两个 PEM 块）。两处都失败才回退为「不使用伪装」。
+            if command -v hysteria >/dev/null 2>&1 && hysteria ech --help >/dev/null 2>&1; then
+                hysteria ech --public-name "${ech_public}" --output /etc/hysteria/ech.pem --overwrite >/dev/null 2>&1 || true
+            fi
+            if [[ ! -s /etc/hysteria/ech.pem ]] && command -v sing-box >/dev/null 2>&1; then
+                sing-box generate ech-keypair "${ech_public}" > /etc/hysteria/ech.pem 2>/dev/null || true
+            fi
+            [[ -s /etc/hysteria/ech.pem ]] && log_info "已生成 ECH 密钥 (外层 SNI: ${ech_public})"
+        fi
+
+        if [[ -s /etc/hysteria/ech.pem ]]; then
+            # 内含私钥，权限必须 600
+            chmod 600 /etc/hysteria/ech.pem
+            chown hysteria:hysteria /etc/hysteria/ech.pem 2>/dev/null || true
+            save_state "HYSTERIA2_ECH" "1"
+            save_state "HYSTERIA2_ECH_PUBLIC" "${ech_public}"
+            log_info "伪装模式: ECH (裸连接)"
+        else
+            log_warn "hysteria 与 sing-box 均无法生成 ECH 密钥，回退为「不使用伪装」"
+            ech_public=""
+            save_state "HYSTERIA2_ECH" ""
+            save_state "HYSTERIA2_ECH_PUBLIC" ""
+        fi
+    elif [[ "${obfs_num}" == "3" ]]; then
+        obfs_status="true"
+        obfs_type="salamander"
+        obfs_pass="${HY2_PASS}"
+        log_info "混淆: salamander (密码=认证口令)"
+        save_state "HYSTERIA2_OBFS" "salamander"
+        save_state "HYSTERIA2_ECH" ""
+        save_state "HYSTERIA2_ECH_PUBLIC" ""
+    elif [[ "${obfs_num}" == "4" ]]; then
+        obfs_status="true"
+        obfs_type="gecko"
+        obfs_pass="${HY2_PASS}"
+        log_info "混淆: gecko (实验性，密码=认证口令)"
+        save_state "HYSTERIA2_OBFS" "gecko"
+        save_state "HYSTERIA2_ECH" ""
+        save_state "HYSTERIA2_ECH_PUBLIC" ""
+    else
+        obfs_status="false"
+        obfs_type=""
+        log_info "混淆: 不使用"
+        save_state "HYSTERIA2_OBFS" ""
+        save_state "HYSTERIA2_ECH" ""
+        save_state "HYSTERIA2_ECH_PUBLIC" ""
+    fi
+
+    # ── 8. 伪装类型（参考 hy2.sh: 1479-1543）─────────────────
+    local masquerade_type masquerade_proxy masquerade_xforwarded
+    local masquerade_string masquerade_stuff masquerade_file masquerade_tcp
+    local MASQUERADE_URL  # 保留旧变量兼容
+
+    echo ""
+    echo "请选择伪装类型:"
+    echo "  1. proxy (默认，反代一个网站)"
+    echo "  2. string (返回固定字符串)"
+    echo "  3. file (静态文件服务器)"
+    _read_hysteria2 "输入序号 [1-3，默认 1]: " masq_num
+    case "${masq_num}" in
+        2)
+            masquerade_type="string"
+            _read_hysteria2 "伪装字符串 [默认: HelloWorld]: " masquerade_string
+            masquerade_string="${masquerade_string:-HelloWorld}"
+            _read_hysteria2 "HTTP 伪装标头 content-stuff [默认: HelloWorld]: " masquerade_stuff
+            masquerade_stuff="${masquerade_stuff:-HelloWorld}"
+            log_info "伪装: string / ${masquerade_string}"
+            ;;
+        3)
+            masquerade_type="file"
+            masquerade_file="/etc/hysteria2/masquerade"
+            mkdir -p "${masquerade_file}"
+            log_info "伪装: file / ${masquerade_file}"
+            ;;
+        *)
+            masquerade_type="proxy"
+            _read_hysteria2 "伪装代理地址 [默认: https://news.ycombinator.com/]: " masquerade_proxy
+            masquerade_proxy="${masquerade_proxy:-https://news.ycombinator.com/}"
+            echo "是否附加 X-Forwarded-For / Host / Proto 请求头?"
+            echo "  1. 启用 (默认)"
+            echo "  2. 关闭"
+            _read_hysteria2 "输入序号 [1-2，默认 1]: " xfwd
+            if [[ "${xfwd}" == "2" ]]; then
+                masquerade_xforwarded="false"
+            else
+                masquerade_xforwarded="true"
+            fi
+            MASQUERADE_URL="${masquerade_proxy}"
+            log_info "伪装: proxy / ${masquerade_proxy} (xForwarded=${masquerade_xforwarded})"
+            ;;
+    esac
+
+    # TCP 共监听（参考 hy2.sh: 1531-1543）
+    # Hysteria2 是 UDP 协议；若 nginx 已占用 TCP 端口则无法共绑，自动跳过
+    if ss -tlnp 2>/dev/null | grep -q ":${HY2_PORT} " || \
+       ss -tlnp 2>/dev/null | grep -q ":${HY2_PORT}$"; then
+        masquerade_tcp="false"
+        log_info "TCP 伪装监听: 跳过（TCP ${HY2_PORT} 已被 nginx 占用，Hysteria2 仅用 UDP）"
+    else
+        echo ""
+        echo "是否同时监听 tcp/${HY2_PORT} 增强伪装?"
+        echo "  1. 启用 (默认，浏览器无 H3 时也能看到伪装内容)"
+        echo "  2. 跳过"
+        _read_hysteria2 "输入序号 [1-2，默认 1]: " masq_tcp
+        if [[ -z "${masq_tcp}" ]] || [[ "${masq_tcp}" == "1" ]]; then
+            masquerade_tcp="true"
+            log_info "TCP 伪装监听: 启用 (端口 ${HY2_PORT})"
+        else
+            masquerade_tcp="false"
+            log_info "TCP 伪装监听: 跳过"
+        fi
+    fi
+
+    # ── 9. HTTP/3 屏蔽（参考 hy2.sh: 1545-1557）─────────────
+    local block_http3
+    echo ""
+    echo "是否在服务器屏蔽 HTTP/3 (udp/443)?"
+    echo "  使 YouTube 等 QUIC 网站不走 Hysteria2 代理，提升体验"
+    echo "  1. 启用 (推荐)"
+    echo "  2. 跳过 (默认)"
+    _read_hysteria2 "输入序号 [1-2，默认 2]: " bh3
+    if [[ "${bh3}" == "1" ]]; then
+        block_http3="true"
+        log_info "HTTP/3 屏蔽: 启用"
+    else
+        block_http3="false"
+        log_info "HTTP/3 屏蔽: 跳过"
+    fi
+
+    # ── 10. 端口跳跃（参考 hy2.sh: 1291-1395）────────────────
+    local portHoppingStatus="false"
+    local portHoppingStart portHoppingEnd
+    local portHoppingIntervalMode portHoppingHopInterval
+    local portHoppingMinHopInterval portHoppingMaxHopInterval
+
+    echo ""
+    echo "是否使用端口跳跃 (Port Hopping)?"
+    echo "  长时间单端口 UDP 容易被 QoS/封锁，端口跳跃可有效缓解"
+    echo "  1. 启用 (默认)"
+    echo "  2. 跳过"
+    _read_hysteria2 "输入序号 [1-2，默认 1]: " ph_status
+    if [[ -z "${ph_status}" ]] || [[ "${ph_status}" == "1" ]]; then
+        portHoppingStatus="true"
+        while true; do
+            _read_hysteria2 "起始端口 [默认: 47000]: " portHoppingStart
+            portHoppingStart="${portHoppingStart:-47000}"
+            _read_hysteria2 "结束端口 [默认: 48000]: " portHoppingEnd
+            portHoppingEnd="${portHoppingEnd:-48000}"
+            if (( portHoppingStart >= portHoppingEnd )); then
+                log_warn "起始端口必须小于结束端口"
+                continue
+            fi
+            if (( portHoppingStart < 1 || portHoppingEnd > 65535 )); then
+                log_warn "端口范围无效 (1-65535)"
+                continue
+            fi
+            break
+        done
+        echo "跳跃时间模式:"
+        echo "  1. 固定间隔 (默认)"
+        echo "  2. 随机间隔"
+        _read_hysteria2 "输入序号 [1-2，默认 1]: " ph_mode
+        if [[ -z "${ph_mode}" ]] || [[ "${ph_mode}" == "1" ]]; then
+            portHoppingIntervalMode="fixed"
+            _read_hysteria2 "固定跳跃间隔 [默认: 30s，最低 5s]: " portHoppingHopInterval
+            portHoppingHopInterval="${portHoppingHopInterval:-30s}"
+        else
+            portHoppingIntervalMode="random"
+            _read_hysteria2 "最小跳跃间隔 [默认: 10s，最低 5s]: " portHoppingMinHopInterval
+            portHoppingMinHopInterval="${portHoppingMinHopInterval:-10s}"
+            _read_hysteria2 "最大跳跃间隔 [默认: 30s]: " portHoppingMaxHopInterval
+            portHoppingMaxHopInterval="${portHoppingMaxHopInterval:-30s}"
+        fi
+        log_info "端口跳跃: ${portHoppingStart}-${portHoppingEnd} (${portHoppingIntervalMode})"
+        save_state "HYSTERIA2_PH_START" "${portHoppingStart}"
+        save_state "HYSTERIA2_PH_END" "${portHoppingEnd}"
+    else
+        log_info "端口跳跃: 不使用"
+        save_state "HYSTERIA2_PH_START" ""
+        save_state "HYSTERIA2_PH_END" ""
+    fi
+
+    # ── 11. 写入配置文件 ──────────────────────────────────────
+    mkdir -p /etc/hysteria
+
+    local yaml="/etc/hysteria/config.yaml"
+    # 有意清空配置文件，后续以 >> 追加方式逐段写入
+    : > "$yaml"
+
+    # listen（参考 hy2.sh: 1574-1580）
+    if [[ "${portHoppingStatus}" == "true" ]]; then
+        echo "listen: :${HY2_PORT},${portHoppingStart}-${portHoppingEnd}" >> "$yaml"
+    else
+        echo "listen: :${HY2_PORT}" >> "$yaml"
+    fi
+
+    # tls + sniGuard（参考 hy2.sh: 1685-1698）
+    cat >> "$yaml" << EOF
+tls:
+  cert: /etc/hysteria/fullchain.pem
+  key: /etc/hysteria/privkey.pem
+  sniGuard: strict
+EOF
+
+    # ech（裸连接 + 加密 ClientHello；与 obfs 互斥，故不同时出现）
+    # 该文件同时含 ECH KEYS(私钥，服务端用) 与 ECH CONFIGS(公开，客户端用)
+    if [[ -n "${ech_public}" ]]; then
+        cat >> "$yaml" << EOF
+ech:
+  keyPath: /etc/hysteria/ech.pem
+EOF
+    fi
+
+    # auth
+    cat >> "$yaml" << EOF
+auth:
+  type: password
+  password: ${HY2_PASS}
+EOF
+
+    # resolver（使用系统 DNS，参考 hy2.sh 默认行为）
+    cat >> "$yaml" << EOF
+resolver:
+  type: udp
+  udp:
+    addr: 127.0.0.1:53
+    timeout: 4s
+EOF
+
+    # ignoreClientBandwidth（参考 hy2.sh: 1593）
+    echo "ignoreClientBandwidth: ${ignore_client_bandwidth}" >> "$yaml"
+
+    # congestion（参考 hy2.sh: 1594-1601）
+    if [[ "${congestion_mode}" != "brutal" ]]; then
+        cat >> "$yaml" << EOF
+congestion:
+  type: ${congestion_type}
+EOF
+        if [[ "${congestion_type}" == "bbr" ]]; then
+            echo "  bbrProfile: ${bbr_profile}" >> "$yaml"
+        fi
+    fi
+
+    # obfs（参考 hy2.sh: 1608-1612）
+    if [[ "${obfs_status}" == "true" ]]; then
+        cat >> "$yaml" << EOF
+obfs:
+  type: ${obfs_type}
+  ${obfs_type}:
+    password: ${obfs_pass}
+EOF
+    fi
+
+    # quic（参考 hy2.sh: 1608-1618）
+    # Brutal 模式写入 BDP 计算值；BBR/Reno 不设置，由内核自动管理
+    if [[ "${congestion_mode}" == "brutal" ]]; then
+        cat >> "$yaml" << EOF
+quic:
+  initStreamReceiveWindow: ${init_stream}
+  maxStreamReceiveWindow: ${max_stream}
+  initConnReceiveWindow: ${init_conn}
+  maxConnReceiveWindow: ${max_conn}
+  maxIdleTimeout: 30s
+  maxIncomingStreams: 1024
+  disablePathMTUDiscovery: false
+EOF
+    else
+        cat >> "$yaml" << EOF
+quic:
+  maxIdleTimeout: 30s
+  maxIncomingStreams: 1024
+  disablePathMTUDiscovery: false
+EOF
+    fi
+
+    # bandwidth（参考 hy2.sh: 1619-1624 — Brutal 写入，BBR/Reno 跳过）
+    if [[ "${congestion_mode}" == "brutal" ]]; then
+        cat >> "$yaml" << EOF
+bandwidth:
+  up: ${brutal_ul:-${upload}} mbps
+  down: ${brutal_dl:-${download}} mbps
+EOF
+    fi
+
+    # speedTest（参考 hy2.sh: 1655）
+    echo "speedTest: true" >> "$yaml"
+
+    # masquerade（参考 hy2.sh: 1626-1654）
+    case "${masquerade_type}" in
+        "string")
+            cat >> "$yaml" << EOF
+masquerade:
+  type: string
+  string:
+    content: ${masquerade_string}
+    headers:
+      content-type: text/plain
+      custom-stuff: ${masquerade_stuff}
+    statusCode: 200
+EOF
+            ;;
+        "file")
+            cat >> "$yaml" << EOF
+masquerade:
+  type: file
+  file:
+    dir: ${masquerade_file}
+EOF
+            ;;
+        *)
+            # proxy
+            cat >> "$yaml" << EOF
+masquerade:
+  type: proxy
+  proxy:
+    url: ${masquerade_proxy:-${MASQUERADE_URL:-https://news.ycombinator.com/}}
+    rewriteHost: true
+EOF
+            if [[ "${masquerade_xforwarded}" != "false" ]]; then
+                echo "    xForwarded: true" >> "$yaml"
+            fi
+            ;;
+    esac
+
+    # TCP 共监听（参考 hy2.sh: 1652-1654）
+    if [[ "${masquerade_tcp}" == "true" ]]; then
+        echo "  listenHTTPS: :${HY2_PORT}" >> "$yaml"
+    fi
+
+    # ACL — only inline（acl.file 和 acl.inline 不能共存，二选一）
+    local acl_entries=()
+    [[ "${block_http3}" == "true" ]] && acl_entries+=("reject(all, udp/443)")
+    acl_entries+=("reject(10.0.0.0/8)" "reject(172.16.0.0/12)" "reject(192.168.0.0/16)")
+    acl_entries+=("reject(127.0.0.0/8)" "reject(fc00::/7)" "reject(::1/128)")
+    acl_entries+=("reject(geosite:cn)" "reject(geosite:tld-cn)" "reject(geoip:cn)")
+    # 屏蔽域名（PT 站等）— 三处同源：modules/xray.sh / modules/singbox.sh / 本文件，改要一起改。
+    # 服务端兜底：客户端路由指对了它永不触发；指错了这几个站直接被拒（不是改走直连）。
+    # ⚠️ hysteria 的域匹配只有 suffix:（匹配该域及其子域），没有 domain: 前缀——
+    #    裸写 btschool.club 只匹配该主机、不含子域，用它就漏掉 pt./tracker. 这些。
+    acl_entries+=("reject(suffix:btschool.club)" "reject(suffix:pthome.org)")
+    acl_entries+=("reject(suffix:tjupt.org)" "reject(suffix:m-team.cc)")
+    acl_entries+=("reject(suffix:nanyangpt.com)")
+    acl_entries+=("direct(all)")
+    {
+        echo "acl:"
+        echo "  geoip: /var/lib/hysteria/geoip.dat"
+        echo "  geosite: /var/lib/hysteria/geosite.dat"
+        echo "  geoUpdateInterval: 168h"
+        echo "  inline:"
+        for entry in "${acl_entries[@]}"; do
+            echo "    - ${entry}"
+        done
+    } >> "$yaml"
+
+    # sniff（参考 hy2.sh: 1753-1757）
+    cat >> "$yaml" << EOF
+sniff:
+  enable: true
+  timeout: 2s
+  rewriteDomain: false
+  tcpPorts: 80,443
+  udpPorts: 80,443
+EOF
+
+    # outbounds（参考 hy2.sh: 1758-1769）
+    cat >> "$yaml" << EOF
+outbounds:
+  - name: direct
+    type: direct
+    direct:
+      mode: 64
+      fastOpen: false
+  - name: v4_only
+    type: direct
+    direct:
+      mode: 4
+      fastOpen: false
+  - name: v6_only
+    type: direct
+    direct:
+      mode: 6
+      fastOpen: false
+EOF
+
+    # trafficStats（参考 hy2.sh: 1770-1775）
+    local ts_port
+    ts_port=$(( (RANDOM % (65534 - 10001)) + 10001 ))
+    [[ "${ts_port}" == "${HY2_PORT}" ]] && ts_port=$(( HY2_PORT + 1 ))
+    cat >> "$yaml" << EOF
+trafficStats:
+  listen: 127.0.0.1:${ts_port}
+  secret: ${HY2_PASS}
+EOF
+
+    log_info "已写入 /etc/hysteria/config.yaml"
+
+    # ── 12. 证书复制到 /etc/hysteria/ ─────────────────────────
+    mkdir -p /etc/hysteria
+    cp "${HY2_CERT}" /etc/hysteria/fullchain.pem
+    cp "${HY2_KEY}"  /etc/hysteria/privkey.pem
+    chown hysteria:hysteria /etc/hysteria/fullchain.pem /etc/hysteria/privkey.pem
+    log_info "证书已复制到 /etc/hysteria/"
+
+    # ── 13. 系统调优（参考 hy2.sh: 1779-1790）───────────────
+    if [[ ${max_CRW} -gt 0 ]]; then
+        sysctl -w net.core.rmem_max=${max_CRW} 2>/dev/null || true
+        sysctl -w net.core.wmem_max=${max_CRW} 2>/dev/null || true
+        log_info "系统缓冲区已调整 (rmem/wmem_max=${max_CRW})"
+    fi
+    if [[ "${portHoppingStatus}" == "true" ]]; then
+        sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true
+        sysctl -w net.ipv6.conf.all.forwarding=1 2>/dev/null || true
+        log_info "IP 转发已启用 (端口跳跃需要)"
+    fi
+
+    # ── 14. 写入 certbot deploy hook ────────────────────────────
+    mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+    cat > /etc/letsencrypt/renewal-hooks/deploy/hysteria-cert.sh << 'HOOK'
+#!/bin/bash
+# Auto-generated by xray-nginx-deploy — Hysteria2 cert deploy hook
+STATE_FILE="/etc/xray-deploy/config.env"
+
+get_hy2_domain() {
+    local v
+    v=$(grep "^HYSTERIA2_DOMAIN=" "$STATE_FILE" 2>/dev/null \
+        | head -1 | cut -d= -f2- | sed "s/^['\"]//;s/['\"]$//")
+    [[ -z "$v" ]] && v=$(grep "^ANYTLS_DOMAIN=" "$STATE_FILE" 2>/dev/null \
+        | head -1 | cut -d= -f2- | sed "s/^['\"]//;s/['\"]$//")
+    echo "$v"
+}
+
+[[ -z "$RENEWED_DOMAINS" ]] && exit 0
+
+DOMAIN=$(get_hy2_domain)
+[[ -z "$DOMAIN" ]] && { echo "[Hysteria Hook] 无法读取域名"; exit 1; }
+
+ROOT_DOMAIN=$(echo "$DOMAIN" | sed 's/^[^.]*\.//')
+SRC_FULLCHAIN="/etc/letsencrypt/live/${ROOT_DOMAIN}/fullchain.pem"
+SRC_PRIVKEY="/etc/letsencrypt/live/${ROOT_DOMAIN}/privkey.pem"
+
+if [[ -f "$SRC_FULLCHAIN" && -f "$SRC_PRIVKEY" ]]; then
+    cp "$SRC_FULLCHAIN" /etc/hysteria/fullchain.pem
+    cp "$SRC_PRIVKEY"   /etc/hysteria/privkey.pem
+    chown hysteria:hysteria /etc/hysteria/fullchain.pem /etc/hysteria/privkey.pem
+    systemctl restart hysteria-server.service
+    echo "[Hysteria Hook] 证书已更新: ${DOMAIN}"
+else
+    echo "[Hysteria Hook] 证书文件不存在，跳过: ${DOMAIN}"
+fi
+HOOK
+    chmod +x /etc/letsencrypt/renewal-hooks/deploy/hysteria-cert.sh
+    log_info "已写入证书部署 hook"
+
+    # ── 15. 启动服务 ──────────────────────────────────────────
+    systemctl daemon-reload
+    systemctl enable hysteria-server.service
+
+    # 先彻底停掉旧进程，避免 restart 静默失败
+    systemctl stop hysteria-server.service 2>/dev/null || true
+    sleep 1
+    # 等待端口释放（超时 10s）
+    local _wait=0
+    while ss -uln | grep -q ":${HY2_PORT}\b" && (( _wait < 10 )); do
+        sleep 1
+        (( _wait++ ))
+    done
+
+    if ! systemctl start hysteria-server.service; then
+        log_error "Hysteria2 启动命令失败"
+        journalctl -u hysteria-server.service --no-pager -n 20
+    else
+        sleep 2
+        if systemctl is-active --quiet hysteria-server.service; then
+            log_info "Hysteria2 服务已启动"
+        else
+            log_warn "Hysteria2 服务未能正常启动，请检查："
+            log_warn "  journalctl -u hysteria-server.service --no-pager -n 20"
+        fi
+    fi
+
+    # ── 16. 客户端信息 ────────────────────────────────────────
+    local client_port_display="${HY2_PORT}"
+    [[ "${portHoppingStatus}" == "true" ]] && client_port_display="${portHoppingStart}-${portHoppingEnd}"
+
+    echo ""
+    log_info "━━━ Hysteria2 客户端配置 ━━━"
+    log_info "服务器：   ${HY2_DOMAIN}:${client_port_display}"
+    log_info "密码：     ${HY2_PASS}"
+    log_info "TLS SNI：  ${HY2_DOMAIN}"
+    log_info "跳过证书验证：否"
+    [[ "${congestion_mode}" == "brutal" ]] && log_info "模式：     Brutal (上行 ${upload}mbps / 下行 ${download}mbps)"
+    [[ "${obfs_status}" == "true" ]] && log_info "混淆：     ${obfs_type}"
+    [[ "${portHoppingStatus}" == "true" ]] && log_info "端口跳跃： ${portHoppingStart}-${portHoppingEnd}"
+
+    # 生成链接
+    local hy2_pass_encoded
+    hy2_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${HY2_PASS}', safe=''))" 2>/dev/null || echo "${HY2_PASS}")
+
+    local hy2_url_extra="sni=${HY2_DOMAIN}&insecure=0"
+    [[ "${portHoppingStatus}" == "true" ]] && hy2_url_extra+="&mport=${portHoppingStart}-${portHoppingEnd}"
+    [[ "${obfs_status}" == "true" ]] && hy2_url_extra+="&obfs=${obfs_type}&obfs-password=${hy2_pass_encoded}"
+    [[ "${congestion_mode}" == "brutal" && -n "${upload:-}" ]] && hy2_url_extra+="&up=${upload}"
+    [[ "${congestion_mode}" == "brutal" && -n "${download:-}" ]] && hy2_url_extra+="&down=${download}"
+
+    log_info "链接：     hysteria2://${hy2_pass_encoded}@${HY2_DOMAIN}:443?${hy2_url_extra}#Hysteria2"
+    echo ""
+}
+
+# ── 模块入口 ─────────────────────────────────────────────────
+run_hysteria2() {
+    log_step "========== Hysteria2 安装 =========="
+    install_hysteria2
+    configure_hysteria2
+    log_info "========== Hysteria2 安装 & 配置完成 =========="
+}
