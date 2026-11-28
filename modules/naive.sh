@@ -401,6 +401,9 @@ configure_naive() {
         protocols h1 h2
     }
 }
+# 注意：DK2 的 Caddy 侧 listener_wrappers { proxy_protocol } 在本机加不上 ——
+# caddy-naive v2.11.7 不认 listener_wrappers 全局项（adapt 实测报错），
+# 故 Naive 日志暂仍显示 127.0.0.1；要打通需换 Caddy 构建或改用 JSON 配置。
 
 :${NAIVE_PORT} {
     bind 127.0.0.1

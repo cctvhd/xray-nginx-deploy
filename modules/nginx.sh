@@ -976,6 +976,10 @@ $(generate_sni_map)
     }
 
     # -- 中间层: 消费 proxy_protocol 后转发给 caddy-naive -------
+    # 注意：不要在这里加 proxy_protocol on / set_real_ip_from ——
+    # 本机 caddy-naive v2.11.7 不认 Caddyfile 的 listener_wrappers 全局项
+    # （adapt 实测报错），Caddy 吃不到 PROXY 头，nginx 发了反而会打断 Naive。
+    # 要打通这条链需先换支持 listener_wrappers 的 Caddy 构建或改用 JSON 配置。
     server {
         listen 127.0.0.1:8370 proxy_protocol;
         proxy_pass            127.0.0.1:8340;
@@ -1941,7 +1945,7 @@ generate_servers_conf() {
         gzip       off;
         access_log off;
         limit_req  zone=websocket burst=100 nodelay;
-        limit_conn conn_limit 200;
+        limit_conn conn_limit 500;
 
         grpc_pass             grpc://vless_grpc_backend;
         grpc_set_header       Host \$host;
@@ -2005,7 +2009,7 @@ server {
         gzip       off;
         access_log off;
         limit_req  zone=websocket burst=100 nodelay;
-        limit_conn conn_limit 200;
+        limit_conn conn_limit 500;
 
         proxy_pass              http://vless_xhttp_backend;
         proxy_http_version      1.1;
@@ -2169,7 +2173,7 @@ server {
         gzip       off;
         access_log off;
         limit_req  zone=websocket burst=100 nodelay;
-        limit_conn conn_limit 200;
+        limit_conn conn_limit 500;
 
         grpc_pass             grpc://vless_grpc_backend;
         grpc_set_header       Host \$host;

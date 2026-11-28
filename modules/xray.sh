@@ -1525,9 +1525,10 @@ XHTTPFB
                 "security": "reality",
                 "xhttpSettings": {
                     "path": "${XHTTP_PATH}",
-                    "mode": "stream-one",
+                    "mode": "auto",
                     "extra": {
-                        "xPaddingBytes":        "${x_padding}"
+                        "xPaddingBytes":        "${x_padding}",
+                        "scStreamUpServerSecs": "20-80"
                     }
                 },
                 "realitySettings": {
@@ -1561,12 +1562,10 @@ XHTTPIN
     local warp_outbound
     warp_outbound=$(_build_warp_outbound_json)
 
-    local xray_query_strategy
-    if is_ipv6_preferred 2>/dev/null; then
-        xray_query_strategy="UseIPv6v4"
-    else
-        xray_query_strategy="UseIPv4v6"
-    fi
+    # queryStrategy 官方只接受 UseIP | UseIPv4 | UseIPv6 | UseSystem；
+    # 旧值 UseIPv4v6 / UseIPv6v4 均无效（xray -test 不报错、静默按默认跑）。
+    # 用默认 UseIP（同时查 A + AAAA），与旧配置的实际行为一致。
+    local xray_query_strategy="UseIP"
 
     # ── 屏蔽域名（PT 站等）──────────────────────────────────────
     # 三处同源：本文件 / modules/singbox.sh / modules/hysteria2.sh —— 改要一起改。
@@ -1589,11 +1588,23 @@ XHTTPIN
 
     mkdir -p "$(dirname "${_conf_path}")"
 
-    # Fix: grpc initial_windows_size 4194304 (4MB) prevents CDN GOAWAY on high-BDP paths; default 65536 too small
+    # 自有域名走本地 Unbound 解析：避免每次触发 DNS 回落警告刷屏（DK2 日志治理）。
+    # 根域名从 state 的 DIRECT/CDN 清单派生，绝不在脚本里写死真实域名。
+    local _self_dns_domains=""
+    local _sd _sr
+    local -A _seen_root=()
+    for _sd in $(get_state "DIRECT_DOMAINS" "") $(get_state "CDN_DOMAINS" ""); do
+        [[ -n "$_sd" ]] || continue
+        _sr=$(echo "$_sd" | awk -F. '{print $(NF-1)"."$NF}')
+        [[ -n "${_seen_root[$_sr]:-}" ]] && continue
+        _seen_root["$_sr"]=1
+        _self_dns_domains+=",$(printf '\n                    "domain:%s"' "$_sr")"
+    done
+
     cat > "${_conf_path}" << CONF
 {
     "log": {
-        "loglevel": "warn",
+        "loglevel": "error",
         "access":   "none",
         "error":    "/var/log/xray/error.log"
     },
@@ -1610,7 +1621,7 @@ XHTTPIN
                     "geosite:github",
                     "geosite:cloudflare",
                     "geosite:netflix",
-                    "geosite:openai"
+                    "geosite:openai"${_self_dns_domains}
                 ],
                 "expectIPs":    ["geoip:!cn"],
                 "skipFallback": true,
@@ -1680,7 +1691,6 @@ ${_blocked_domains_routing}
                 "security": "none",
                 "xhttpSettings": {
                     "path": "${XHTTP_PATH}",
-                    "host": "${XHTTP_DOMAIN:-}",
                     "mode": "auto",
                     "extra": {
                         "xPaddingBytes":          "${x_padding}",
@@ -1688,7 +1698,7 @@ ${_blocked_domains_routing}
                     }
                 },
                 "sockopt": {
-                    "trustedXForwardedFor": ["127.0.0.1", "::1"]
+                    "trustedXForwardedFor": ["X-Real-IP"]
                 }
             },
             "sniffing": {
@@ -1717,7 +1727,7 @@ ${_blocked_domains_routing}
                     "health_check_timeout":  20
                 },
                 "sockopt": {
-                    "trustedXForwardedFor": ["127.0.0.1", "::1"]
+                    "trustedXForwardedFor": ["X-Real-IP"]
                 }
             },
             "sniffing": {
