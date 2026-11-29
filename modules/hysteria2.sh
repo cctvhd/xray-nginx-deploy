@@ -537,11 +537,14 @@ EOF
     fi
 
     # bandwidth（参考 hy2.sh: 1619-1624 — Brutal 写入，BBR/Reno 跳过）
+    # 方向注意：服务端 up = 服务端发送 = 客户端下行，down = 服务端接收 = 客户端上行
+    # （官方文档：server upload = client download, vice versa）
+    # 所以 up 取 download（brutal_dl），down 取 upload（brutal_ul），不能反过来
     if [[ "${congestion_mode}" == "brutal" ]]; then
         cat >> "$yaml" << EOF
 bandwidth:
-  up: ${brutal_ul:-${upload}} mbps
-  down: ${brutal_dl:-${download}} mbps
+  up: ${brutal_dl:-${download}} mbps
+  down: ${brutal_ul:-${upload}} mbps
 EOF
     fi
 
