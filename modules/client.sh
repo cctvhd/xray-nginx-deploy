@@ -31,6 +31,7 @@ load_existing_params() {
     HYSTERIA2_PH_START=$(get_state "HYSTERIA2_PH_START")
     HYSTERIA2_PH_END=$(get_state "HYSTERIA2_PH_END")
     HYSTERIA2_OBFS=$(get_state "HYSTERIA2_OBFS")
+    HYSTERIA2_OBFS_PASSWORD=$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HYSTERIA2_PASSWORD}")
     HYSTERIA2_ECH=$(get_state "HYSTERIA2_ECH")
     HYSTERIA2_ECH_PUBLIC=$(get_state "HYSTERIA2_ECH_PUBLIC")
     HYSTERIA2_CONGESTION=$(get_state "HYSTERIA2_CONGESTION")
@@ -380,10 +381,15 @@ gen_hysteria2_url() {
 import urllib.parse
 print(urllib.parse.quote('${HYSTERIA2_PASSWORD}', safe=''))
 " 2>/dev/null || echo "${HYSTERIA2_PASSWORD}")
+    local obfs_password_encoded
+    obfs_password_encoded=$(python3 -c "
+import urllib.parse
+print(urllib.parse.quote('${HYSTERIA2_OBFS_PASSWORD}', safe=''))
+" 2>/dev/null || echo "${HYSTERIA2_OBFS_PASSWORD}")
 
     local extra_params="sni=${HYSTERIA2_DOMAIN}&insecure=0"
     [[ -n "${HYSTERIA2_PH_START:-}" && -n "${HYSTERIA2_PH_END:-}" ]] && extra_params+="&mport=${HYSTERIA2_PH_START}-${HYSTERIA2_PH_END}"
-    [[ -n "${HYSTERIA2_OBFS:-}" ]] && extra_params+="&obfs=${HYSTERIA2_OBFS}&obfs-password=${password_encoded}"
+    [[ -n "${HYSTERIA2_OBFS:-}" ]] && extra_params+="&obfs=${HYSTERIA2_OBFS}&obfs-password=${obfs_password_encoded}"
     if [[ -n "${HYSTERIA2_ECH:-}" ]]; then
         # 只取 ECH CONFIGS 块 —— 同文件里的 ECH KEYS 是服务端私钥，绝不能进订阅
         local _ech_cfg
