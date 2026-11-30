@@ -2527,5 +2527,9 @@ run_nginx() {
     install_cf_ip_updater
     setup_cf_ip_updater
     run_cf_ip_updater
+    # SELinux 策略收尾：nginx 配置已生成，重新发现端口并补全标签。
+    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部服务配完后由用户通过菜单 p 手动开）。
+    declare -F load_module >/dev/null 2>&1 && load_module system >/dev/null 2>&1 || true
+    declare -F setup_selinux_policy >/dev/null 2>&1 && setup_selinux_policy || true
     log_info "========== Nginx 安装配置完成 =========="
 }

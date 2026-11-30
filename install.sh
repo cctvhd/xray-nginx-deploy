@@ -4148,6 +4148,11 @@ run_full_install_flow() {
 
     sync_refresh_nginx_routes "Sing-Box"
 
+    # SELinux 策略收尾：nginx 及全部服务配置已完成，重新发现 nginx 端口并补全标签。
+    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部配置完成后由用户通过菜单 p 手动开）。
+    load_module system >/dev/null 2>&1 || true
+    declare -F setup_selinux_policy >/dev/null 2>&1 && setup_selinux_policy || true
+
     log_info "全流程安装完成"
 }
 
@@ -4285,7 +4290,17 @@ do_selinux_mgmt() {
     if command -v semanage >/dev/null 2>&1; then
         local existing
         existing=$(semanage port -l 2>/dev/null | grep '^http_port_t' || true)
-        local ports=(8380 8390 8400 8360 8320 8330)
+        # 端口来自自动发现（与 setup_selinux_policy 同源），不再写死
+        load_module system >/dev/null 2>&1 || true
+        local ports=()
+        if declare -F get_nginx_listen_ports >/dev/null 2>&1; then
+            while IFS= read -r _mgmt_port; do
+                [[ -n "$_mgmt_port" ]] && ports+=("$_mgmt_port")
+            done < <(get_nginx_listen_ports)
+        fi
+        if [[ ${#ports[@]} -eq 0 ]]; then
+            ports=(8380 8390 8400 8360 8320 8330)
+        fi
         for port in "${ports[@]}"; do
             if ! echo "$existing" | grep -qw "\\b${port}\\b"; then
                 echo "  ! 端口 ${port}/tcp 缺少 http_port_t 标签"
