@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Museum of European History · Vilnius</title>
+<!-- self-contained: system serif stack, no external font dependency -->
+<style>
+:root {
+  --ink: #1a1a18;
+  --paper: #f7f3ea;
+  --parchment: #efe7d3;
+  --stone: #8a8272;
+  --bronze: #8c6a2f;
+  --bronze-light: #b08d4a;
+  --wine: #6b1f2a;
+  --forest: #2e4a38;
+  --line: #d8cfb8;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: Georgia, 'Palatino Linotype', Palatino, 'Book Antiqua', serif;
+  background: var(--paper);
+  color: var(--ink);
+  line-height: 1.65;
+}
+a { color: var(--wine); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ── top bar ── */
+.topbar {
+  background: var(--ink);
+  color: #cfc6ae;
+  font-size: 0.82rem;
+  padding: 0.45rem 0;
+  text-align: center;
+  letter-spacing: 0.08em;
+}
+.topbar span { margin: 0 0.9rem; white-space: nowrap; }
+
+/* ── header ── */
+header {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 2.2rem 1.5rem 1.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 3px double var(--bronze);
+}
+.brand h1 {
+  font-size: 1.9rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+.brand h1 small {
+  display: block;
+  font-size: 0.85rem;
+  font-style: italic;
+  font-weight: 400;
+  color: var(--stone);
+  letter-spacing: 0.12em;
+  margin-top: 0.2rem;
+}
+nav { display: flex; gap: 1.4rem; flex-wrap: wrap; }
+nav a {
+  color: var(--ink);
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+nav a:hover { color: var(--bronze); text-decoration: none; }
+
+/* ── hero ── */
+.hero {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 2.6rem 1.5rem 2rem;
+  text-align: center;
+}
+.hero .kicker {
+  font-style: italic;
+  color: var(--bronze);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-size: 0.85rem;
+}
+.hero h2 {
+  font-size: 2.4rem;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0.7rem 0 1rem;
+}
+.hero p {
+  max-width: 640px;
+  margin: 0 auto;
+  font-size: 1.08rem;
+  color: #44403a;
+}
+.hero .cta { margin-top: 1.6rem; display: flex; gap: 0.9rem; justify-content: center; flex-wrap: wrap; }
+.btn {
+  display: inline-block;
+  padding: 0.65rem 1.5rem;
+  border: 1px solid var(--bronze);
+  border-radius: 2px;
+  font-size: 0.95rem;
+  letter-spacing: 0.05em;
+}
+.btn-solid { background: var(--bronze); color: #fff; }
+.btn-solid:hover { background: var(--bronze-light); text-decoration: none; }
+.btn-outline { color: var(--bronze); }
+.btn-outline:hover { background: var(--parchment); text-decoration: none; }
+
+/* ── sections ── */
+section { max-width: 1080px; margin: 0 auto; padding: 1.6rem 1.5rem; }
+section h3 {
+  font-size: 1.45rem;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.5rem;
+  margin-bottom: 1.3rem;
+}
+section h3 span { color: var(--bronze); font-size: 0.9rem; font-style: italic; font-weight: 400; margin-left: 0.6rem; }
+
+/* exhibitions */
+.exhibitions { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.4rem; }
+.exhibit {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1.3rem 1.3rem 1.1rem;
+}
+.exhibit .tag {
+  display: inline-block;
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--wine);
+  border: 1px solid var(--wine);
+  padding: 0.15rem 0.55rem;
+  border-radius: 2px;
+  margin-bottom: 0.7rem;
+}
+.exhibit .tag.current { color: var(--forest); border-color: var(--forest); }
+.exhibit h4 { font-size: 1.15rem; margin-bottom: 0.4rem; }
+.exhibit .dates { font-style: italic; color: var(--stone); font-size: 0.9rem; margin-bottom: 0.6rem; }
+.exhibit p { font-size: 0.96rem; color: #44403a; }
+
+/* collections */
+.collections { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.1rem; }
+.collection {
+  background: var(--parchment);
+  border-radius: 3px;
+  padding: 1.1rem 1.2rem;
+}
+.collection h4 { font-size: 1.05rem; margin-bottom: 0.3rem; }
+.collection .count { font-style: italic; color: var(--stone); font-size: 0.88rem; }
+.collection p { font-size: 0.93rem; color: #44403a; margin-top: 0.4rem; }
+
+/* timeline */
+.timeline { border-left: 2px solid var(--bronze); margin-left: 0.6rem; padding-left: 1.4rem; }
+.timeline .era { margin-bottom: 1.2rem; position: relative; }
+.timeline .era::before {
+  content: "";
+  position: absolute;
+  left: -1.75rem;
+  top: 0.45rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  background: var(--paper);
+  border: 2px solid var(--bronze);
+  border-radius: 50%;
+}
+.timeline .era h4 { font-size: 1.05rem; }
+.timeline .era h4 span { color: var(--bronze); font-weight: 400; font-style: italic; margin-left: 0.5rem; }
+.timeline .era p { font-size: 0.95rem; color: #44403a; }
+
+/* visit */
+.visit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1.4rem;
+}
+.visit .card {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1.2rem 1.3rem;
+  background: #fff;
+}
+.visit .card h4 { font-size: 1.05rem; margin-bottom: 0.5rem; color: var(--wine); }
+.visit .card p, .visit .card li { font-size: 0.95rem; color: #44403a; }
+.visit .card ul { list-style: none; }
+.visit .card li { padding: 0.15rem 0; border-bottom: 1px dotted var(--line); }
+.visit .card li:last-child { border-bottom: none; }
+.visit .card li b { float: right; font-weight: 600; }
+
+/* footer */
+footer {
+  background: var(--ink);
+  color: #b8ad90;
+  margin-top: 2.5rem;
+  padding: 2rem 1.5rem 1.6rem;
+}
+footer .inner { max-width: 1080px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.6rem; }
+footer h5 { color: #e8dfc8; font-size: 1rem; margin-bottom: 0.6rem; letter-spacing: 0.06em; }
+footer p, footer li { font-size: 0.9rem; }
+footer ul { list-style: none; }
+footer a { color: #d8cfb8; }
+footer .fine { max-width: 1080px; margin: 1.6rem auto 0; padding-top: 1rem; border-top: 1px solid #3a382f; font-size: 0.82rem; color: #8a8272; text-align: center; }
+@media (max-width: 640px) {
+  .hero h2 { font-size: 1.8rem; }
+  header { padding-top: 1.6rem; }
+}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span>Open Tue – Sun · 10:00 – 18:00</span><span>Admission free on the first Sunday of the month</span><span>Vilnius · Lithuania</span>
+</div>
+
+<header>
+  <div class="brand">
+    <h1>Museum of European History<small>Europos Istorijos Muziejus · Vilnius</small></h1>
+  </div>
+  <nav>
+    <a href="#exhibitions">Exhibitions</a>
+    <a href="#collections">Collections</a>
+    <a href="#timeline">Timeline</a>
+    <a href="#visit">Visit</a>
+  </nav>
+</header>
+
+<div class="hero">
+  <div class="kicker">Est. 1998 · Vilnius Old Town</div>
+  <h2>Two thousand years of Europe,<br>under one roof.</h2>
+  <p>From Roman roads to the printing press, from the Hanseatic League to the
+  European Union — the museum traces how a continent of many peoples became
+  one shared story. Twelve galleries, more than 4,000 objects, and a reading
+  room open to every curious visitor.</p>
+  <div class="cta">
+    <a class="btn btn-solid" href="#exhibitions">See current exhibitions</a>
+    <a class="btn btn-outline" href="#visit">Plan your visit</a>
+  </div>
+</div>
+
+<section id="exhibitions">
+  <h3>Current exhibitions <span>2026 season</span></h3>
+  <div class="exhibitions">
+    <div class="exhibit">
+      <span class="tag current">Now on</span>
+      <h4>The Amber Road</h4>
+      <div class="dates">14 March – 30 November 2026 · Gallery II</div>
+      <p>Amber travelled from the Baltic shore to Rome, Byzantium and beyond.
+      Raw lumps, carved beads, Roman glass and medieval reliquaries trace a
+      trade route that bound northern and southern Europe for two millennia.</p>
+    </div>
+    <div class="exhibit">
+      <span class="tag current">Now on</span>
+      <h4>Print &amp; the People</h4>
+      <div class="dates">2 May – 18 January 2027 · Gallery V</div>
+      <p>How the printing press changed who could read, argue and vote.
+      Incunabula, pamphlets, forbidden books and the first newspapers of the
+      Grand Duchy, with a working replica of a 16th-century press.</p>
+    </div>
+    <div class="exhibit">
+      <span class="tag">Opening soon</span>
+      <h4>Hanseatic Cities</h4>
+      <div class="dates">12 December 2026 – 20 June 2027 · Gallery III</div>
+      <p>Merchants, guilds and town halls: the league that taught Europe to
+      trade across borders. Ship models, ledger books, seals and a full-scale
+      reconstruction of a Riga counting house.</p>
+    </div>
+  </div>
+</section>
+
+<section id="collections">
+  <h3>Permanent collections <span>twelve galleries</span></h3>
+  <div class="collections">
+    <div class="collection">
+      <h4>Ancient Europe</h4>
+      <div class="count">640 objects</div>
+      <p>Bronze Age tools, Iron Age jewellery, Roman imports and the earliest
+      Baltic settlements, from the first farmers to the arrival of writing.</p>
+    </div>
+    <div class="collection">
+      <h4>Medieval Towns</h4>
+      <div class="count">815 objects</div>
+      <p>Guild charters, town seals, merchant ledgers and everyday things from
+      the market squares of Vilnius, Riga, Gdańsk and Lübeck.</p>
+    </div>
+    <div class="collection">
+      <h4>Maps &amp; Atlases</h4>
+      <div class="count">312 objects</div>
+      <p>Hand-drawn maps from the 15th to the 19th century, showing how
+      Europeans learned to picture their own continent.</p>
+    </div>
+    <div class="collection">
+      <h4>Books &amp; Letters</h4>
+      <div class="count">1,204 objects</div>
+      <p>Manuscripts, first editions and private correspondence — the paper
+      trail of scholars, printers and revolutionaries.</p>
+    </div>
+    <div class="collection">
+      <h4>Costume &amp; Textile</h4>
+      <div class="count">478 objects</div>
+      <p>Regional dress, liturgical vestments and the woven sashes that carried
+      family patterns across generations.</p>
+    </div>
+    <div class="collection">
+      <h4>Photography</h4>
+      <div class="count">960 objects</div>
+      <p>Glass plates and prints from 1860 to 1960: streets, ports, harvests
+      and the faces of a century that remade Europe.</p>
+    </div>
+  </div>
+</section>
+
+<section id="timeline">
+  <h3>A short timeline <span>from the museum's introductory gallery</span></h3>
+  <div class="timeline">
+    <div class="era">
+      <h4>1st century BCE <span>Amber reaches Rome</span></h4>
+      <p>Baltic amber is traded south along river routes; Roman writers record
+      a distant northern sea where the sun sets over amber shores.</p>
+    </div>
+    <div class="era">
+      <h4>13th century <span>Towns and charters</span></h4>
+      <p>Vilnius is founded; Magdeburg law spreads through the region. Market
+      squares, guilds and town walls reshape daily life.</p>
+    </div>
+    <div class="era">
+      <h4>1569 <span>The Union of Lublin</span></h4>
+      <p>The Polish–Lithuanian Commonwealth is formed — one of Europe's largest
+      states, and an early experiment in shared sovereignty.</p>
+    </div>
+    <div class="era">
+      <h4>16th century <span>The printed word</span></h4>
+      <p>The first books in Lithuanian are printed in Königsberg and Vilnius.
+      Reading stops being the privilege of a few.</p>
+    </div>
+    <div class="era">
+      <h4>19th century <span>Nations awaken</span></h4>
+      <p>Folk songs are collected, histories are written, and national
+      movements take shape across the Baltic and Central Europe.</p>
+    </div>
+    <div class="era">
+      <h4>1990 – 2004 <span>Return to Europe</span></h4>
+      <p>Independence is restored; Lithuania joins the European Union and NATO.
+      The museum opens its permanent galleries in the Old Town.</p>
+    </div>
+  </div>
+</section>
+
+<section id="visit">
+  <h3>Plan your visit</h3>
+  <div class="visit">
+    <div class="card">
+      <h4>Opening hours</h4>
+      <ul>
+        <li>Tuesday – Friday <b>10:00 – 18:00</b></li>
+        <li>Saturday <b>10:00 – 20:00</b></li>
+        <li>Sunday <b>11:00 – 17:00</b></li>
+        <li>Monday <b>Closed</b></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Admission</h4>
+      <ul>
+        <li>Adult <b>€8</b></li>
+        <li>Student / Senior <b>€4</b></li>
+        <li>Under 18 <b>Free</b></li>
+        <li>First Sunday of the month <b>Free</b></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Find us</h4>
+      <p>Didžioji g. 12, Vilnius Old Town<br>
+      5 minutes from Cathedral Square<br>
+      Bus 10, 11, 33 — stop “Rotušė”<br>
+      Reading room: Tue – Fri, 11:00 – 16:00</p>
+    </div>
+    <div class="card">
+      <h4>Guided tours</h4>
+      <p>English tours Saturday 12:00 and 15:00.<br>
+      Lithuanian tours daily at 13:00.<br>
+      Group bookings (10+) by email at least
+      three days in advance. Audio guides available
+      in English, Lithuanian, Latvian, Polish and German.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="inner">
+    <div>
+      <h5>Museum of European History</h5>
+      <p>Didžioji g. 12, LT-01128 Vilnius, Lithuania<br>
+      info@euhistory-museum.example<br>
+      +370 5 200 0000</p>
+    </div>
+    <div>
+      <h5>Explore</h5>
+      <ul>
+        <li><a href="#exhibitions">Current exhibitions</a></li>
+        <li><a href="#collections">Permanent collections</a></li>
+        <li><a href="#timeline">Timeline</a></li>
+        <li><a href="#visit">Plan your visit</a></li>
+      </ul>
+    </div>
+    <div>
+      <h5>For researchers</h5>
+      <p>The reading room holds the museum's catalogue,
+      digitised maps and the correspondence archive.
+      Appointments are free and open to all.</p>
+    </div>
+  </div>
+  <div class="fine">© 2026 Museum of European History, Vilnius. A demonstration site — exhibitions, hours and prices are illustrative.</div>
+</footer>
+
+</body>
+</html>
