@@ -412,8 +412,40 @@ optimize_sysctl() {
     local tcp_mem_press=$(( total_mem_kb * 12 / 100 / 4 ))
     local tcp_mem_max=$(( total_mem_kb * 25 / 100 / 4 ))
 
-    local rmem_max=134217728
-    local wmem_max=134217728
+    # UDP 内存池：与 TCP 同比例（2% / 12% / 25% 物理内存）
+    local udp_mem_min=${tcp_mem_min}
+    local udp_mem_press=${tcp_mem_press}
+    local udp_mem_max=${tcp_mem_max}
+
+    # Socket 缓冲上限：物理内存 / 16，向上取整到 16MB 边界，floor 16MB，cap 256MB
+    local rmem_max=$(( (total_mem_kb * 64 + 16777215) / 16777216 * 16777216 ))
+    (( rmem_max < 16777216 )) && rmem_max=16777216
+    (( rmem_max > 268435456 )) && rmem_max=268435456
+    local wmem_max=${rmem_max}
+
+    # Socket 缓冲默认：上限 / 512
+    local rmem_default=$(( rmem_max / 512 ))
+    local wmem_default=${rmem_default}
+    local tcp_wmem_default=$(( rmem_default / 4 ))
+
+    # UDP 最小缓冲：物理内存 / 128，向上取整到 1KB，floor 4KB，cap 64KB
+    local udp_rmem_min=$(( (total_mem_kb / 128 + 1023) / 1024 * 1024 ))
+    (( udp_rmem_min < 4096 )) && udp_rmem_min=4096
+    (( udp_rmem_min > 65536 )) && udp_rmem_min=65536
+    local udp_wmem_min=${udp_rmem_min}
+
+    # tcp_notsent_lowat：与默认缓冲一致（上限 / 512），用户态中转不饿 fq/BBR
+    local tcp_notsent_lowat=${rmem_default}
+
+    # NAPI 收包预算：按 CPU 核数分档（KVM virtio 网卡速率读不到，sysfs 报 -1）
+    local _ncores
+    _ncores=$(nproc 2>/dev/null || echo 1)
+    local netdev_budget=300
+    local netdev_budget_usecs=2000
+    if (( _ncores >= 4 )); then
+        netdev_budget=600
+        netdev_budget_usecs=8000
+    fi
 
     local sysctl_conf="/etc/sysctl.d/99-xray-optimize.conf"
     cat > "$sysctl_conf" << CONF
@@ -440,13 +472,20 @@ net.ipv4.tcp_ecn                = ${SYSCTL_ECN}
 # --- Socket 缓冲区（稳健上限，内核按需分配）---
 net.core.rmem_max     = ${rmem_max}
 net.core.wmem_max     = ${wmem_max}
-net.core.rmem_default = 262144
-net.core.wmem_default = 262144
-net.ipv4.tcp_rmem     = 4096 262144 ${rmem_max}
-net.ipv4.tcp_wmem     = 4096 65536  ${wmem_max}
+net.core.rmem_default = ${rmem_default}
+net.core.wmem_default = ${wmem_default}
+net.ipv4.tcp_rmem     = 4096 ${rmem_default} ${rmem_max}
+net.ipv4.tcp_wmem     = 4096 ${tcp_wmem_default}  ${wmem_max}
 
-# --- TCP 内存池（2% / 12% / 25% 物理内存）---
+# --- TCP/UDP 内存池（2% / 12% / 25% 物理内存）---
 net.ipv4.tcp_mem = ${tcp_mem_min} ${tcp_mem_press} ${tcp_mem_max}
+net.ipv4.udp_mem = ${udp_mem_min} ${udp_mem_press} ${udp_mem_max}
+net.ipv4.udp_rmem_min = ${udp_rmem_min}
+net.ipv4.udp_wmem_min = ${udp_wmem_min}
+
+# --- NAPI 收包预算（按 CPU 核数分档）---
+net.core.netdev_budget       = ${netdev_budget}
+net.core.netdev_budget_usecs = ${netdev_budget_usecs}
 
 # --- 连接队列与并发 ---
 net.core.somaxconn           = ${SYSCTL_SOMAXCONN}
@@ -462,7 +501,7 @@ net.ipv4.tcp_keepalive_probes      = 3
 net.ipv4.tcp_fin_timeout           = 30
 net.ipv4.tcp_slow_start_after_idle = 0
 net.ipv4.tcp_mtu_probing           = 1
-net.ipv4.tcp_notsent_lowat         = 16384
+net.ipv4.tcp_notsent_lowat         = ${tcp_notsent_lowat}
 net.ipv4.tcp_fastopen = 3
 net.ipv4.tcp_tw_reuse = 2
 
@@ -475,9 +514,20 @@ CONF
     sysctl -p "$sysctl_conf" >/dev/null 2>&1 \
         || sysctl --system >/dev/null 2>&1
 
+    # 清理已失效的 Hysteria2 覆盖文件（系统值已足够时它会在开机时把值拉低）
+    if [[ -f /etc/sysctl.d/99-zz-hysteria.conf ]]; then
+        local _zz_rmem
+        _zz_rmem=$(grep -E '^net\.core\.rmem_max' /etc/sysctl.d/99-zz-hysteria.conf | awk -F'=' '{print $2}' | tr -d ' ')
+        if [[ -n "${_zz_rmem}" ]] && (( rmem_max >= _zz_rmem )); then
+            rm -f /etc/sysctl.d/99-zz-hysteria.conf
+            log_info "已删除失效的 99-zz-hysteria.conf（系统 rmem_max=${rmem_max} 已足够）"
+        fi
+    fi
+
     log_info "sysctl 参数已写入并生效: $sysctl_conf"
-    log_info "TCP 内存池: min=${tcp_mem_min} press=${tcp_mem_press} max=${tcp_mem_max} (页)"
-    log_info "缓冲区上限: 128MB rmem/wmem (内核按需分配，不预占)"
+    log_info "TCP/UDP 内存池: min=${tcp_mem_min} press=${tcp_mem_press} max=${tcp_mem_max} (页)"
+    log_info "缓冲区上限: $(( rmem_max / 1048576 ))MB rmem/wmem (内存/16，内核按需分配，不预占)"
+    log_info "NAPI 预算: ${netdev_budget}/${netdev_budget_usecs}us (${_ncores} 核)"
 }
 
 # ── 4. 用户态资源限制 ────────────────────────────────────────
