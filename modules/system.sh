@@ -631,6 +631,47 @@ sync_time() {
 }
 
 # ── 7. SELinux 策略自动适配 ────────────────────────────────────
+# ── SELinux: 自动发现 nginx 监听的 TCP 端口 ──────────────────
+# 发现来源（取并集去重）：
+#   (1) nginx 配置文件（/etc/nginx/nginx.conf 及 conf.d/*.conf）里的 listen 指令；
+#   (2) 实时 ss 输出里 nginx 进程实际绑定的端口。
+# 若两者都读不到（nginx 尚未安装/配置，例如系统优化阶段），回退到已知端口列表，
+# 保证早期调用仍有可用值；nginx 配置生成后再次调用时会发现真实端口。
+# 输出：每行一个端口号（stdout），供 $(...) 捕获；内部不写 stdout 日志。
+get_nginx_listen_ports() {
+    local ports=()
+    local p
+
+    # (1) 配置文件里的 listen 指令
+    if [[ -d /etc/nginx ]]; then
+        while IFS= read -r p; do
+            [[ -n "$p" ]] && ports+=("$p")
+        done < <(grep -rh 'listen' /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf 2>/dev/null \
+            | grep -v '^[[:space:]]*#' \
+            | grep -oE 'listen[[:space:]]+[^;]*' \
+            | sed -E 's/^listen[[:space:]]+//; s/[[:space:]].*$//; s/^.*://' \
+            | grep -E '^[0-9]+$' \
+            | sort -un)
+    fi
+
+    # (2) 实时监听的 nginx 进程端口
+    if command -v ss >/dev/null 2>&1; then
+        while IFS= read -r p; do
+            [[ -n "$p" ]] && ports+=("$p")
+        done < <(ss -tlnp 2>/dev/null | awk '/nginx/ { split($4, a, ":"); print a[length(a)] }' \
+            | grep -E '^[0-9]+$' \
+            | sort -un)
+    fi
+
+    if [[ ${#ports[@]} -gt 0 ]]; then
+        printf '%s\n' "${ports[@]}" | sort -un
+        return 0
+    fi
+
+    # (3) 回退：nginx 尚未安装/配置时的已知端口
+    printf '%s\n' 8380 8390 8400 8360 8320 8330
+}
+
 setup_selinux_policy() {
     command -v getenforce >/dev/null 2>&1 || return 0
 
@@ -663,7 +704,12 @@ setup_selinux_policy() {
         fi
     fi
 
-    local ports=(8380 8390 8400 8360 8320 8330)
+    # 端口来自自动发现（nginx 配置 + 实时监听），不再写死，避免配置漂移
+    local ports=()
+    while IFS= read -r _selinux_port; do
+        [[ -n "$_selinux_port" ]] && ports+=("$_selinux_port")
+    done < <(get_nginx_listen_ports)
+    log_info "SELinux 端口标签：自动发现 nginx 监听端口: ${ports[*]:-无}"
     local existing_http_ports
     existing_http_ports=$(semanage port -l 2>/dev/null | grep '^http_port_t' || true)
 
