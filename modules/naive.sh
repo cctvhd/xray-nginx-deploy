@@ -370,7 +370,7 @@ configure_naive() {
         load_module nginx
     fi
     mkdir -p "/var/www/${NAIVE_DOMAIN}"
-    generate_fake_site "/var/www/${NAIVE_DOMAIN}" 0
+    generate_fake_site "/var/www/${NAIVE_DOMAIN}" "${NAIVE_DOMAIN}" "naive"
     log_info "本地伪装站: /var/www/${NAIVE_DOMAIN}"
 
     # ── 7. certaccess 组：让 caddy-naive 直读 letsencrypt 证书 ──
