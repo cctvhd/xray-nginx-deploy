@@ -259,6 +259,111 @@ _domain_state_suffix() {
     echo "${domain//./_}"
 }
 
+# ── 静态模板分配（域名，协议）→ 模板 ──────────────────────────
+# 模板池：assets/ 下的相对路径，EU 在前、NA 在后；新增模板追加到末尾
+# （已分配的不受影响）。heritage 用子目录路径 fake-site-na/usa1/index.html，
+# 以便保留其 Music/ 子目录。
+TEMPLATE_POOL=(
+    "fake-site-eu.html"
+    "fake-site-eu-museum.html"
+    "fake-site-eu-park.html"
+    "fake-site-eu-vilnius.html"
+    "fake-site-eu-spit.html"
+    "fake-site-eu-kaunas.html"
+    "fake-site-eu-trakai.html"
+    "fake-site-na-journal.html"
+    "fake-site-na-shoes.html"
+    "fake-site-na-travel.html"
+    "fake-site-na/usa1/index.html"
+    "fake-site-na-yosemite.html"
+    "fake-site-na-nyc.html"
+    "fake-site-na-napa.html"
+)
+# 池子用尽时的回退模板（一定存在）。
+TEMPLATE_FALLBACK="fake-site-eu.html"
+
+# _template_state_key <域名> <协议>：转成合法的 state 键名。
+# 例：(lt.avbv.tk, hysteria2) -> TEMPLATE_lt_avbv_tk_hysteria2
+_template_state_key() {
+    local domain="$1" protocol="$2"
+    local d p
+    d="$(_domain_state_suffix "$domain")"
+    p="${protocol//./_}"; p="${p//-/_}"
+    echo "TEMPLATE_${d}_${p}"
+}
+
+# assign_template <域名> <协议>：给 (域名, 协议) 分配一个静态模板。
+# 规则：同一对只分配一次（幂等，重跑返回同一个）；不同对永不共用同一模板
+# （取池子里第一个未被占用的）。结果记入 state，stdout 只输出模板相对路径
+# （日志一律走 stderr，以免污染命令替换的返回值）。
+assign_template() {
+    local domain="$1" protocol="$2"
+    local key existing used tpl
+    key="$(_template_state_key "$domain" "$protocol")"
+    existing="$(get_state "$key" "")"
+    if [[ -n "$existing" ]]; then
+        echo "$existing"
+        return 0
+    fi
+    used="$(grep -E '^TEMPLATE_[A-Za-z0-9_]+=' "$STATE_FILE" 2>/dev/null | sed "s/^[^=]*=//;s/^['\"]//;s/['\"]$//" || true)"
+    for tpl in "${TEMPLATE_POOL[@]}"; do
+        if ! grep -qxF "$tpl" <<< "$used"; then
+            save_state "$key" "$tpl"
+            log_info "模板分配: ${domain}/${protocol} -> ${tpl}" >&2
+            echo "$tpl"
+            return 0
+        fi
+    done
+    log_warn "模板池已用完，${domain}/${protocol} 回退到 ${TEMPLATE_FALLBACK}（将与其它域共用）" >&2
+    save_state "$key" "$TEMPLATE_FALLBACK"
+    echo "$TEMPLATE_FALLBACK"
+    return 0
+}
+
+# fetch_template <模板相对路径> <目标文件>：把模板取到目标位置。
+# 顺序：已安装 /etc/xray-deploy/assets/ → 仓库 assets/ → 远程 BASE_URL。
+# 成功返回 0；本地源若有 Music/ 兄弟目录，一并复制到目标目录。
+fetch_template() {
+    local tpl="$1" dest="$2"
+    local dest_dir src="" _here _repo
+    dest_dir="$(dirname "$dest")"
+    mkdir -p "$dest_dir" 2>/dev/null || true
+    _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+    # 顺序：仓库 assets/（最新，source of truth）→ 已安装 → 远程。
+    # 注意 /etc/xray-deploy/assets/ 可能滞后（现只有 heritage 一个文件），故放后。
+    for _repo in "$_here" "$(dirname "$_here")" "${STATE_DIR:-/etc/xray-deploy}"; do
+        if [[ -f "${_repo}/assets/${tpl}" ]]; then src="${_repo}/assets/${tpl}"; break; fi
+    done
+    if [[ -n "$src" ]]; then
+        if cp "$src" "$dest" 2>/dev/null; then
+            chmod 644 "$dest" 2>/dev/null || true
+            log_info "静态模板已复制 (本地): ${src}" >&2
+            _fetch_template_music "$src" "$dest_dir"
+            return 0
+        fi
+        log_warn "本地模板复制失败: ${src}，尝试远程拉取" >&2
+    fi
+    if curl -fsSL "${BASE_URL}/assets/${tpl}" -o "$dest" 2>/dev/null; then
+        chmod 644 "$dest" 2>/dev/null || true
+        log_info "静态模板已拉取 (远程): ${BASE_URL}/assets/${tpl}" >&2
+        return 0
+    fi
+    log_error "无法获取伪装模板 ${tpl}（本地与远程均失败），请手动将 index.html 放入 ${dest_dir}" >&2
+    return 1
+}
+
+# _fetch_template_music <模板源文件> <目标目录>：源目录有 Music/ 则一并复制。
+_fetch_template_music() {
+    local src="$1" dest_dir="$2"
+    local src_dir
+    src_dir="$(dirname "$src")"
+    if [[ -d "${src_dir}/Music" ]]; then
+        cp -r "${src_dir}/Music" "${dest_dir}/Music" 2>/dev/null || true
+        find "${dest_dir}/Music" -type f -exec chmod 644 {} \; 2>/dev/null || true
+        log_info "已复制音乐文件: ${dest_dir}/Music/" >&2
+    fi
+}
+
 domain_is_registered() {
     local domain="$1"
     local registry
@@ -2061,7 +2166,7 @@ do_inst_nginx() {
 
     install_nginx
     create_nginx_dirs
-    generate_fake_site "/var/www/trap" 2
+    generate_fake_site "/var/www/trap" "trap" "trap"
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf
@@ -2301,7 +2406,7 @@ do_conf_nginx() {
 
     load_module nginx
     create_nginx_dirs
-    generate_fake_site "/var/www/trap" 2
+    generate_fake_site "/var/www/trap" "trap" "trap"
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf
@@ -3901,7 +4006,7 @@ run_full_install_flow() {
     load_module nginx
     install_nginx
     create_nginx_dirs
-    generate_fake_site "/var/www/trap" 2
+    generate_fake_site "/var/www/trap" "trap" "trap"
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf
@@ -3987,7 +4092,7 @@ run_full_install_flow() {
     # nginx 在 xray 之后生成，确保 REALITY_SERVER_NAMES 已保存
     load_module nginx
     create_nginx_dirs
-    generate_fake_site "/var/www/trap" 2
+    generate_fake_site "/var/www/trap" "trap" "trap"
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf

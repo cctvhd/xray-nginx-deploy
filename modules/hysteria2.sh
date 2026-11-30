@@ -76,33 +76,6 @@ _hy2_norm_interval() {
     echo "$(( 10#$v ))s"
 }
 
-# 拉取伪装静态模板：优先本地仓库 assets/，失败则从 GitHub raw 拉取。
-# $1: 模板文件名 (如 fake-site-eu-museum.html)
-# $2: 目标路径 (如 /etc/hysteria/masquerade/index.html)
-# 返回 0 成功，1 失败（本地与远程均失败时不中止，调用方警告即可）。
-_hy2_fetch_masq_template() {
-    local tpl="$1" dest="$2" src="" repo_root=""
-    # 1. 本地仓库 assets/：模块文件在 <repo>/modules/ 下，往上两级即仓库根。
-    repo_root="$(cd "$(dirname "$(dirname "${BASH_SOURCE[0]}")")" 2>/dev/null && pwd)"
-    if [[ -n "${repo_root}" && -f "${repo_root}/assets/${tpl}" ]]; then
-        src="${repo_root}/assets/${tpl}"
-    fi
-    if [[ -n "${src}" ]]; then
-        if cp "${src}" "${dest}" 2>/dev/null; then
-            log_info "静态模板已复制 (本地): ${src}"
-            return 0
-        fi
-        log_warn "本地模板复制失败: ${src}，尝试远程拉取"
-    fi
-    # 2. 远程 GitHub raw (与 modules 拉取同源 BASE_URL)。
-    if curl -fsSL "${BASE_URL}/assets/${tpl}" -o "${dest}" 2>/dev/null; then
-        log_info "静态模板已拉取 (远程): ${BASE_URL}/assets/${tpl}"
-        return 0
-    fi
-    log_error "无法获取伪装模板 ${tpl} (本地与远程均失败)，请手动将 index.html 放入 ${dest%/*}"
-    return 1
-}
-
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
@@ -381,16 +354,9 @@ configure_hysteria2() {
             masquerade_type="file"
             masquerade_file="/etc/hysteria/masquerade"
             mkdir -p "${masquerade_file}"
-            echo ""
-            echo "选择静态模板 (自动拉取并设置):"
-            echo "  1. 欧洲历史博物馆 (fake-site-eu-museum.html, 默认)"
-            echo "  2. 立陶宛遗产站 (fake-site-eu.html)"
-            _read_hysteria2 "输入序号 [1-2，默认 1]: " masq_tpl
-            case "${masq_tpl}" in
-                2) _hy2_tpl_file="fake-site-eu.html" ;;
-                *) _hy2_tpl_file="fake-site-eu-museum.html" ;;
-            esac
-            if _hy2_fetch_masq_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
+            # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
+            _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
+            if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
                 log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file})"
             else
                 log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"

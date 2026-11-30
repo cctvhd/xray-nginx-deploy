@@ -162,109 +162,18 @@ generate_trap_cert() {
 
 # ── 生成伪装站页面 ───────────────────────────────────────────
 generate_fake_site() {
-    local dir="$1"
-    local _slot="${2:-0}"
+    local dir="$1" domain="$2" protocol="$3"
     # ⚠️ 防 set -u unbound：本函数可能由 sync（菜单 x 后置）路径调用，
     # 那时 HW_REGION 未必经 load_os_info 赋值；从 state 兜底，默认 eu。
     local HW_REGION="${HW_REGION:-$(get_state HW_REGION eu)}"
-
-    local _mod_dir
-    _mod_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    local _assets="${_mod_dir}/../assets"
-
-    # 已安装部署时 assets 跟随 install.sh 复制到 /etc/xray-deploy/assets/
-    local _assets_installed="/etc/xray-deploy/assets"
-
-    # 只取前缀：na/xxx 和 na 均视为 na
+    # 只取前缀：na/xxx 和 na 均视为 na（回退页用）
     local _prefix="${HW_REGION%%/*}"
-
-    local _template=""
-
-    # 北美：按 slot 自动轮换分配不同主题，每个域名外观各异
-    # 顺序固定：已知主题按此优先级排列，新增主题追加到末尾（字母序）
-    if [[ "$_prefix" == "na" ]]; then
-        local -a _known_order=(usa usa1 html)
-        local _na_base=""
-        for _nb in "${_assets}/fake-site-na" "${_assets_installed}/fake-site-na"; do
-            if [[ -d "$_nb" ]]; then _na_base="$_nb"; break; fi
-        done
-
-        # 构建有序列表：先按 _known_order 挑存在的，再追加未知的（字母序）
-        local -a _na_dirs=()
-        local _d
-        for _d in "${_known_order[@]}"; do
-            [[ -f "${_na_base}/${_d}/index.html" ]] && _na_dirs+=("$_d")
-        done
-        if [[ -n "$_na_base" ]]; then
-            while IFS= read -r -d '' _extra; do
-                _extra="$(basename "$_extra")"
-                [[ -f "${_na_base}/${_extra}/index.html" ]] || continue
-                local _known=0
-                for _d in "${_known_order[@]}"; do [[ "$_d" == "$_extra" ]] && _known=1 && break; done
-                [[ $_known -eq 0 ]] && _na_dirs+=("$_extra")
-            done < <(find "$_na_base" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
-        fi
-
-        if [[ ${#_na_dirs[@]} -gt 0 ]]; then
-            # 所有主题统一进 slot 池，按 slot 轮换分配不同主题，保证同协议外观稳定
-            # （纯地区分配，与具体域名无关；新增主题目录自动入池，无需改代码）
-            local _subdir
-            _subdir="${_na_dirs[$(( _slot % ${#_na_dirs[@]} ))]}"
-            for _f in \
-                "${_assets}/fake-site-na/${_subdir}/index.html" \
-                "${_assets_installed}/fake-site-na/${_subdir}/index.html"; do
-                if [[ -f "$_f" ]]; then _template="$_f"; break; fi
-            done
-        fi
-
-        if [[ -z "$_template" ]]; then
-            log_warn "generate_fake_site: 未找到本地北美模板，将尝试远程下载"
-        fi
+    local _tpl
+    _tpl="$(assign_template "$domain" "$protocol")"
+    if [[ -n "$_tpl" ]] && fetch_template "$_tpl" "${dir}/index.html"; then
+        log_info "已安装伪装页面: ${dir}/index.html (模板: ${_tpl}, 分配: ${domain}/${protocol})"
+        return 0
     fi
-
-    # 欧洲/亚洲/默认：统一用欧洲档案馆主题
-    if [[ -z "$_template" ]]; then
-        for _f in \
-            "${_assets}/fake-site-eu.html" \
-            "${_assets_installed}/fake-site-eu.html" \
-            "/var/www/Example/lietuva-heritage (1).html"; do
-            if [[ -f "$_f" ]]; then _template="$_f"; break; fi
-        done
-    fi
-
-    if [[ -n "$_template" ]]; then
-        install -m 644 "$_template" "${dir}/index.html"
-        log_info "已安装伪装页面: ${dir}/index.html  (来源: $_template)"
-
-        # 若模板目录下有 Music/ 子目录，一并复制（如 usa1 含 MP3 文件）
-        local _tmpl_dir
-        _tmpl_dir="$(dirname "$_template")"
-        if [[ -d "${_tmpl_dir}/Music" ]]; then
-            cp -r "${_tmpl_dir}/Music" "${dir}/Music"
-            find "${dir}/Music" -type f -exec chmod 644 {} \;
-            log_info "已复制音乐文件: ${dir}/Music/"
-        fi
-
-        return
-    fi
-
-    # 尝试从远程下载对应主题
-    if command -v curl >/dev/null 2>&1; then
-        local _remote_html=""
-        if [[ "$_prefix" == "na" ]]; then
-            local -a _known_na=(usa usa1 html)
-            local _remote_subdir="${_known_na[$(( _slot % ${#_known_na[@]} ))]}"
-            _remote_html="${BASE_URL}/assets/fake-site-na/${_remote_subdir}/index.html"
-        else
-            _remote_html="${BASE_URL}/assets/fake-site-eu.html"
-        fi
-        if curl -fsSL "$_remote_html" -o "${dir}/index.html" 2>/dev/null; then
-            chmod 644 "${dir}/index.html"
-            log_info "已从远程下载伪装页面: ${dir}/index.html"
-            return
-        fi
-    fi
-
     # 最终回退：按地区自动生成主题伪装页
     log_warn "generate_fake_site: 无模板文件可用，自动生成 ${_prefix:-eu} 主题页"
     case "${_prefix:-eu}" in
@@ -1946,7 +1855,7 @@ generate_servers_conf() {
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${xhttp_root}"
 
         mkdir -p "/var/www/${XHTTP_DOMAIN}"
-        generate_fake_site "/var/www/${XHTTP_DOMAIN}" 0
+        generate_fake_site "/var/www/${XHTTP_DOMAIN}" "${XHTTP_DOMAIN}" "xray-xhttp"
 
         # 同域名合并：xhttp 与 gRPC 共用同一域名时，gRPC location 并入此 server 块
         local grpc_merged_location=""
@@ -2152,7 +2061,7 @@ CONF
         [[ -z "$hy2_cert" ]] && hy2_cert="/etc/letsencrypt/live/${hy2_root}"
 
         mkdir -p "/var/www/${_hy2_domain}"
-        generate_fake_site "/var/www/${_hy2_domain}" 0
+        generate_fake_site "/var/www/${_hy2_domain}" "${_hy2_domain}" "hysteria2"
 
         cat >> "$_out" << CONF
 
@@ -2196,7 +2105,7 @@ CONF
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${grpc_root}"
 
         mkdir -p "/var/www/${GRPC_DOMAIN}"
-        generate_fake_site "/var/www/${GRPC_DOMAIN}" 1
+        generate_fake_site "/var/www/${GRPC_DOMAIN}" "${GRPC_DOMAIN}" "xray-grpc"
 
         cat >> "$_out" << CONF
 
@@ -2319,7 +2228,7 @@ CONF
     #    直连送入（不带 PROXY 头）；本块来自 443 stream 层（proxy_protocol on），
     #    所以必须带 proxy_protocol。端口分开，任何 SNI 模式组合都不会撞车。
     _emit_land_block() {
-        local _dom="$1" _doh="$2" _cert
+        local _dom="$1" _doh="$2" _proto="${3:-}" _cert
         if ! _cert=$(_resolve_cert_dir_checked "$_dom"); then
             # 函数内 log_error 写的是 stdout、已被 $() 捕获，这里原样还给用户
             printf '%s\n' "$_cert" 1>&2
@@ -2328,6 +2237,12 @@ CONF
             # 的 mv -f "$_out" 才替换 —— 这里 rm 的目标不是正式文件。
             rm -f "$_out"
             return 1
+        fi
+
+        # 落地站也要有自己的伪装站：按 (域名, 协议) 分配唯一模板
+        if [[ -n "${_proto:-}" ]]; then
+            mkdir -p "/var/www/${_dom}"
+            generate_fake_site "/var/www/${_dom}" "$_dom" "$_proto"
         fi
 
         cat >> "$_out" << CONF
@@ -2364,10 +2279,10 @@ CONF
     }
 
     if [[ -n "${REALITY_DOMAIN:-}" ]] && _reality_slot_borrows_public xray-reality; then
-        _emit_land_block "${REALITY_DOMAIN}" "${_doh_inc_reality}" || return 1
+        _emit_land_block "${REALITY_DOMAIN}" "${_doh_inc_reality}" "xray-reality" || return 1
     fi
     if [[ -n "${XHTTP_REALITY_DOMAIN:-}" ]] && _reality_slot_borrows_public xhttp-reality; then
-        _emit_land_block "${XHTTP_REALITY_DOMAIN}" "${_doh_inc_xr}" || return 1
+        _emit_land_block "${XHTTP_REALITY_DOMAIN}" "${_doh_inc_xr}" "xhttp-reality" || return 1
     fi
 
     # Reality dest 伪装站（8321）：仅在使用自有域名时生成
@@ -2380,7 +2295,7 @@ CONF
         [[ -z "$reality_cert_path" ]] && reality_cert_path="/etc/letsencrypt/live/${reality_root}"
 
         mkdir -p "/var/www/${REALITY_DOMAIN}"
-        generate_fake_site "/var/www/${REALITY_DOMAIN}" 2
+        generate_fake_site "/var/www/${REALITY_DOMAIN}" "${REALITY_DOMAIN}" "xray-reality"
 
         cat >> "$_out" << CONF
 
@@ -2426,7 +2341,7 @@ CONF
         [[ -z "$xhttp_reality_cert_path" ]] && xhttp_reality_cert_path="/etc/letsencrypt/live/${xhttp_reality_root}"
 
         mkdir -p "/var/www/${XHTTP_REALITY_DOMAIN}"
-        generate_fake_site "/var/www/${XHTTP_REALITY_DOMAIN}" 3
+        generate_fake_site "/var/www/${XHTTP_REALITY_DOMAIN}" "${XHTTP_REALITY_DOMAIN}" "xhttp-reality"
 
         cat >> "$_out" << CONF
 
@@ -2600,7 +2515,7 @@ run_nginx() {
     log_step "========== Nginx 安装配置 =========="
     install_nginx
     create_nginx_dirs
-    generate_fake_site "/var/www/trap" 2
+    generate_fake_site "/var/www/trap" "trap" "trap"
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf
