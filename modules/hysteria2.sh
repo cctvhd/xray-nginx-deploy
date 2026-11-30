@@ -146,6 +146,11 @@ _hy2_pick_proxy() {
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
+    # 记下改之前的跳跃段，结尾时若变了就刷新防火墙清理旧段
+    local _old_ph_start _old_ph_end
+    _old_ph_start=$(get_state "HYSTERIA2_PH_START" "")
+    _old_ph_end=$(get_state "HYSTERIA2_PH_END" "")
+
     # ── 0. 生成 UUID ────────────────────────────────────────
     local _uuid
     _uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || {
@@ -1045,6 +1050,29 @@ HOOK
     # 端口用实际监听端口 HY2_PORT（旧版写死 443，非 443 端口时链接直接失效）
     log_info "链接：     hysteria2://${hy2_pass_encoded}@${HY2_DOMAIN}:${HY2_PORT}?${hy2_url_extra}#Hysteria2"
     echo ""
+
+    # ── 17. 跳跃段变化时刷新防火墙（清理旧段的放行规则） ──
+    # firewall.sh 的 filter 规则按 state 里的段生成，Hy2 改段不会自动同步；
+    # 这里段变了就无交互重生成一次防火墙配置。刷新会 flush ruleset，
+    # hysteria / crowdsec bouncer 由 firewall_refresh_from_state 负责重启重建
+    # （会多重启一次 Hy2，用户已确认没问题）。
+    local _new_ph_start _new_ph_end
+    _new_ph_start=$(get_state "HYSTERIA2_PH_START" "")
+    _new_ph_end=$(get_state "HYSTERIA2_PH_END" "")
+    if [[ "${_old_ph_start}-${_old_ph_end}" != "${_new_ph_start}-${_new_ph_end}" ]]; then
+        if [[ "$(get_state "CONF_FIREWALL" "")" == "1" ]]; then
+            log_step "端口跳跃段已变化（${_old_ph_start:-无}-${_old_ph_end:-无} → ${_new_ph_start:-无}-${_new_ph_end:-无}），刷新防火墙配置..."
+            declare -F firewall_refresh_from_state >/dev/null 2>&1 \
+                || { declare -F load_module >/dev/null 2>&1 && load_module firewall >/dev/null 2>&1 || true; }
+            if declare -F firewall_refresh_from_state >/dev/null 2>&1; then
+                firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动重跑选项 f 更新跳跃段"
+            else
+                log_warn "未找到防火墙刷新函数，请手动重跑选项 f 更新跳跃段"
+            fi
+        else
+            log_info "端口跳跃段已变化，但防火墙未配置过，跳过刷新"
+        fi
+    fi
 }
 
 # ── 模块入口 ─────────────────────────────────────────────────
