@@ -272,8 +272,8 @@ configure_hysteria2() {
         # 带宽冗余 ×1.10 (参考 hy2.sh: line 1562-1563)
         local brutal_dl=$(( download + download / 10 ))
         local brutal_ul=$(( upload + upload / 10 ))
-        # CRW = 延迟(s) × 带宽(bps) × 2 (参考 hy2.sh: line 1566)
-        local CRW=$(( delay * brutal_dl * 1000000 / 1000 * 2 ))
+        # CRW = 延迟(s) × 带宽(bps) / 8 × 2 (bits→bytes，2×真实BDP；参考 hy2.sh: line 1566)
+        local CRW=$(( delay * brutal_dl * 1000000 / 1000 / 8 * 2 ))
         local SRW=$(( CRW / 5 * 2 ))
         init_stream=$(( SRW ))
         max_stream=$(( SRW * 3 / 2 ))
@@ -808,16 +808,34 @@ EOF
     chown hysteria:hysteria /etc/hysteria/fullchain.pem /etc/hysteria/privkey.pem
     log_info "证书已复制到 /etc/hysteria/"
 
-    # ── 13. 系统调优（参考 hy2.sh: 1779-1790）───────────────
+    # ── 13. 系统调优：先读系统现有值和 UDP 总上限，只在需要时才调大 ──
+    # rmem_max 是每 socket 上限，udp_mem max 是全系统 UDP 总量上限，rmem 不能超过它；
+    # 端口跳跃的 REDIRECT 不需要 ip_forward（只影响三层转发），已删除。
     if [[ ${max_CRW} -gt 0 ]]; then
-        sysctl -w net.core.rmem_max=${max_CRW} 2>/dev/null || true
-        sysctl -w net.core.wmem_max=${max_CRW} 2>/dev/null || true
-        log_info "系统缓冲区已调整 (rmem/wmem_max=${max_CRW})"
-    fi
-    if [[ "${portHoppingStatus}" == "true" ]]; then
-        sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true
-        sysctl -w net.ipv6.conf.all.forwarding=1 2>/dev/null || true
-        log_info "IP 转发已启用 (端口跳跃需要)"
+        local _sys_rmem _sys_wmem _udp_max_pages _udp_max_bytes _need _target
+        _sys_rmem=$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)
+        _sys_wmem=$(sysctl -n net.core.wmem_max 2>/dev/null || echo 0)
+        _udp_max_pages=$(sysctl -n net.ipv4.udp_mem 2>/dev/null | awk '{print $3}')
+        _udp_max_bytes=$(( ${_udp_max_pages:-0} * 4096 ))
+        _need=${max_CRW}
+        if (( _udp_max_bytes > 0 && _need > _udp_max_bytes )); then
+            log_warn "所需缓冲 ${_need} 超过 UDP 总上限 ${_udp_max_bytes}，按 UDP 上限取值"
+            _need=${_udp_max_bytes}
+        fi
+        if (( _need > _sys_rmem || _need > _sys_wmem )); then
+            _target=${_need}
+            (( _sys_rmem > _target )) && _target=${_sys_rmem}
+            (( _sys_wmem > _target )) && _target=${_sys_wmem}
+            sysctl -w net.core.rmem_max=${_target} 2>/dev/null || true
+            sysctl -w net.core.wmem_max=${_target} 2>/dev/null || true
+            # 持久化到字典序排最后的文件，确保开机后仍生效（99-xray-optimize.conf 会盖掉 99-hysteria.conf）
+            printf 'net.core.rmem_max = %s\nnet.core.wmem_max = %s\n' "${_target}" "${_target}" > /etc/sysctl.d/99-zz-hysteria.conf
+            log_info "系统缓冲区已调大到 ${_target}（原 rmem=${_sys_rmem} wmem=${_sys_wmem}），已持久化"
+        else
+            log_info "系统缓冲区已足够 (rmem=${_sys_rmem} wmem=${_sys_wmem}，需 ${_need})，无需调整"
+            # 系统值已足够，删除可能存在的旧覆盖文件，避免它在开机时把值拉低
+            [[ -f /etc/sysctl.d/99-zz-hysteria.conf ]] && rm -f /etc/sysctl.d/99-zz-hysteria.conf
+        fi
     fi
 
     # ── 14. 写入 certbot deploy hook ────────────────────────────
