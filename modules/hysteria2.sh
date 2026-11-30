@@ -76,6 +76,33 @@ _hy2_norm_interval() {
     echo "$(( 10#$v ))s"
 }
 
+# 拉取伪装静态模板：优先本地仓库 assets/，失败则从 GitHub raw 拉取。
+# $1: 模板文件名 (如 fake-site-eu-museum.html)
+# $2: 目标路径 (如 /etc/hysteria/masquerade/index.html)
+# 返回 0 成功，1 失败（本地与远程均失败时不中止，调用方警告即可）。
+_hy2_fetch_masq_template() {
+    local tpl="$1" dest="$2" src="" repo_root=""
+    # 1. 本地仓库 assets/：模块文件在 <repo>/modules/ 下，往上两级即仓库根。
+    repo_root="$(cd "$(dirname "$(dirname "${BASH_SOURCE[0]}")")" 2>/dev/null && pwd)"
+    if [[ -n "${repo_root}" && -f "${repo_root}/assets/${tpl}" ]]; then
+        src="${repo_root}/assets/${tpl}"
+    fi
+    if [[ -n "${src}" ]]; then
+        if cp "${src}" "${dest}" 2>/dev/null; then
+            log_info "静态模板已复制 (本地): ${src}"
+            return 0
+        fi
+        log_warn "本地模板复制失败: ${src}，尝试远程拉取"
+    fi
+    # 2. 远程 GitHub raw (与 modules 拉取同源 BASE_URL)。
+    if curl -fsSL "${BASE_URL}/assets/${tpl}" -o "${dest}" 2>/dev/null; then
+        log_info "静态模板已拉取 (远程): ${BASE_URL}/assets/${tpl}"
+        return 0
+    fi
+    log_error "无法获取伪装模板 ${tpl} (本地与远程均失败)，请手动将 index.html 放入 ${dest%/*}"
+    return 1
+}
+
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
@@ -224,9 +251,9 @@ configure_hysteria2() {
     # ECH 与 obfs 是互斥的替代方案而非可叠加的开关：obfs 已把整包
     # 混淆成无特征随机字节，SNI 本就不出现在明文里，再叠 ECH 零收益
     # （官方文档：ECH matters in bare mode ... ECH adds nothing）。
-    local obfs_status obfs_type obfs_pass ech_public
+    local obfs_status obfs_type obfs_pass ech_public ech_enabled
     obfs_status="false"; obfs_type=""; obfs_pass=""
-    ech_public=""
+    ech_public=""; ech_enabled="false"
     echo ""
     echo "伪装模式?"
     echo "  1. 不使用 (默认，性能最好)"
@@ -297,6 +324,7 @@ configure_hysteria2() {
             chown hysteria:hysteria /etc/hysteria/ech.pem 2>/dev/null || true
             save_state "HYSTERIA2_ECH" "1"
             save_state "HYSTERIA2_ECH_PUBLIC" "${ech_public}"
+            ech_enabled="true"
             log_info "伪装模式: ECH (裸连接)"
         else
             log_warn "hysteria 与 sing-box 均无法生成 ECH 密钥，回退为「不使用伪装」"
@@ -351,9 +379,22 @@ configure_hysteria2() {
             ;;
         3)
             masquerade_type="file"
-            masquerade_file="/etc/hysteria2/masquerade"
+            masquerade_file="/etc/hysteria/masquerade"
             mkdir -p "${masquerade_file}"
-            log_info "伪装: file / ${masquerade_file}"
+            echo ""
+            echo "选择静态模板 (自动拉取并设置):"
+            echo "  1. 欧洲历史博物馆 (fake-site-eu-museum.html, 默认)"
+            echo "  2. 立陶宛遗产站 (fake-site-eu.html)"
+            _read_hysteria2 "输入序号 [1-2，默认 1]: " masq_tpl
+            case "${masq_tpl}" in
+                2) _hy2_tpl_file="fake-site-eu.html" ;;
+                *) _hy2_tpl_file="fake-site-eu-museum.html" ;;
+            esac
+            if _hy2_fetch_masq_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
+                log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file})"
+            else
+                log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
+            fi
             ;;
         *)
             masquerade_type="proxy"
@@ -521,7 +562,7 @@ EOF
 
     # ech（裸连接 + 加密 ClientHello；与 obfs 互斥，故不同时出现）
     # 该文件同时含 ECH KEYS(私钥，服务端用) 与 ECH CONFIGS(公开，客户端用)
-    if [[ -n "${ech_public}" ]]; then
+    if [[ "${ech_enabled}" == "true" ]]; then
         cat >> "$yaml" << EOF
 ech:
   keyPath: /etc/hysteria/ech.pem
@@ -840,12 +881,12 @@ HOOK
     # 会静默退回明文 SNI 连上——看起来正常、实际没有 ECH 保护。
     # ech.pem 里 ECH CONFIGS 块的 base64 正文（去掉 PEM 头尾并拼成一行）即 config list。
     local ech_cfg="" ech_cfg_encoded=""
-    if [[ -n "${ech_public}" && -s /etc/hysteria/ech.pem ]]; then
+    if [[ "${ech_enabled}" == "true" && -s /etc/hysteria/ech.pem ]]; then
         ech_cfg=$(sed -n '/-----BEGIN ECH CONFIGS-----/,/-----END ECH CONFIGS-----/p' /etc/hysteria/ech.pem \
             | grep -v -- '-----' | tr -d '\r\n ')
         if [[ -n "${ech_cfg}" ]]; then
             ech_cfg_encoded=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "${ech_cfg}" 2>/dev/null || echo "${ech_cfg}")
-            log_info "ECH：      外层 SNI ${ech_public}；客户端 tls.sni 填 ${HY2_DOMAIN}，tls.ech 填："
+            log_info "ECH：      外层 SNI ${ech_public:-未记录}；客户端 tls.sni 填 ${HY2_DOMAIN}，tls.ech 填："
             log_info "           ${ech_cfg}"
         else
             log_warn "ECH 已启用但未能从 /etc/hysteria/ech.pem 提取 config list；"
