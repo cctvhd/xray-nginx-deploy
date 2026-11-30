@@ -102,6 +102,47 @@ _hy2_read_int() {
     _hy2_int_val="$_default"
 }
 
+# 选择伪装代理目标：按 HW_REGION 列出 4 个候选 + 自定义；结果放在 _hy2_proxy_url。
+# 候选站均已核实：VPS 上返回 200 且为真实 HTML，大陆不在 GFW 硬墙名单。
+_hy2_pick_proxy() {
+    local _region _i _choice _url
+    local -a _cands _labels
+    _region="$(get_state "HW_REGION" "eu")"
+    case "${_region}" in
+        na)
+            _cands=("https://news.ycombinator.com/" "https://www.loc.gov/" "https://www.weather.gov/" "https://www.nasa.gov/")
+            _labels=("Hacker News（美国科技论坛）" "美国国会图书馆" "美国国家气象局" "NASA")
+            ;;
+        as)
+            _cands=("https://www.japan.go.jp/" "https://www.visitsingapore.com/" "https://www.jnto.go.jp/" "https://www.openstreetmap.org/")
+            _labels=("日本政府门户" "新加坡旅游局" "日本观光局" "OpenStreetMap（全球地图）")
+            ;;
+        *)
+            _cands=("https://www.lrt.lt/" "https://www.delfi.lt/" "https://www.lsm.lv/" "https://www.err.ee/")
+            _labels=("立陶宛国家电视台" "立陶宛新闻门户" "拉脱维亚公共媒体" "爱沙尼亚公共广播")
+            ;;
+    esac
+    echo "请选择伪装代理目标网站（地区: ${_region}）："
+    for _i in 0 1 2 3; do
+        if (( _i == 0 )); then
+            echo "  $(( _i + 1 )). ${_cands[_i]} (${_labels[_i]}，默认)"
+        else
+            echo "  $(( _i + 1 )). ${_cands[_i]} (${_labels[_i]})"
+        fi
+    done
+    echo "  5. 自定义输入"
+    _read_hysteria2 "输入序号 [1-5，默认 1]: " _choice
+    _choice="${_choice:-1}"
+    if [[ "${_choice}" == "5" ]]; then
+        _read_hysteria2 "自定义伪装代理地址: " _url
+        _hy2_proxy_url="${_url:-${_cands[0]}}"
+    elif [[ "${_choice}" =~ ^[1-4]$ ]]; then
+        _hy2_proxy_url="${_cands[$(( _choice - 1 ))]}"
+    else
+        _hy2_proxy_url="${_cands[0]}"
+    fi
+}
+
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
@@ -398,8 +439,8 @@ configure_hysteria2() {
             ;;
         *)
             masquerade_type="proxy"
-            _read_hysteria2 "伪装代理地址 [默认: https://news.ycombinator.com/]: " masquerade_proxy
-            masquerade_proxy="${masquerade_proxy:-https://news.ycombinator.com/}"
+            _hy2_pick_proxy
+            masquerade_proxy="${_hy2_proxy_url}"
             echo "是否附加 X-Forwarded-For / Host / Proto 请求头?（会把探测者 IP 透传给目标站，官方默认关闭）"
             echo "  1. 启用"
             echo "  2. 关闭 (默认)"
@@ -931,6 +972,55 @@ HOOK
 }
 
 # ── 模块入口 ─────────────────────────────────────────────────
+# 只更换伪装代理目标（其它配置不变）：选新 URL，改 masquerade 段，重启服务。
+# proxy URL 不在客户端链接里，所以不用重生成订阅。
+change_hysteria2_proxy() {
+    local _cfg="/etc/hysteria/config.yaml"
+    if [[ ! -s "${_cfg}" ]] || ! command -v hysteria &>/dev/null; then
+        log_warn "Hysteria2 未安装或配置不存在，请先完成步骤 8/13"
+        return 1
+    fi
+    local _cur_url
+    _cur_url="$(python3 -c "import yaml; c=yaml.safe_load(open('$_cfg')) or {}; m=c.get('masquerade') or {}; print((m.get('proxy') or {}).get('url','') if m.get('type')=='proxy' else '')" 2>/dev/null)"
+    if [[ -n "${_cur_url}" ]]; then
+        log_info "当前伪装代理: ${_cur_url}"
+    else
+        log_info "当前伪装类型不是 proxy，将改为 proxy 并设置目标"
+    fi
+    _hy2_pick_proxy
+    local _new_url="${_hy2_proxy_url}"
+    python3 - "${_cfg}" "${_new_url}" << 'PYEOF'
+import sys, yaml
+path, new_url = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    cfg = yaml.safe_load(f) or {}
+msq = cfg.get("masquerade") or {}
+xfwd = None
+if isinstance(msq.get("proxy"), dict):
+    xfwd = msq["proxy"].get("xForwarded")
+proxy = {"url": new_url, "rewriteHost": True}
+if xfwd is True:
+    proxy["xForwarded"] = True
+cfg["masquerade"] = {"type": "proxy", "proxy": proxy}
+with open(path, "w", encoding="utf-8") as f:
+    yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True, default_flow_style=False)
+PYEOF
+    if [[ "$?" -ne 0 ]]; then
+        log_error "更新配置失败"
+        return 1
+    fi
+    save_state "HYSTERIA2_MASQ_PROXY" "${_new_url}"
+    log_info "伪装代理已改为: ${_new_url}"
+    systemctl restart hysteria-server.service
+    sleep 2
+    if systemctl is-active --quiet hysteria-server.service; then
+        log_info "Hysteria2 服务已重启，伪装代理生效"
+    else
+        log_error "Hysteria2 服务启动失败，请检查配置"
+        return 1
+    fi
+}
+
 run_hysteria2() {
     log_step "========== Hysteria2 安装 =========="
     install_hysteria2
