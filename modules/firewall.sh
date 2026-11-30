@@ -101,7 +101,7 @@ _firewall_detect_nft_config_path() {
 }
 
 _firewall_current_ssh_ports() {
-    local ports dropin="/etc/ssh/sshd_config.d/99-xray-deploy-security.conf"
+    local ports dropin="/etc/ssh/sshd_config.d/10-xray-deploy-security.conf"
 
     if [[ -f "$dropin" ]]; then
         ports=$(awk 'tolower($1) == "port" && $2 ~ /^[0-9]+$/ { print $2 }' "$dropin" \
