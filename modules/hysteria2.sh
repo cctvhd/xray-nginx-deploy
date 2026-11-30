@@ -8,6 +8,12 @@
 install_hysteria2() {
     log_step "安装 Hysteria2（官方脚本 https://get.hy2.sh/）..."
 
+    # 安装前是否已有配置：用来区分「全新安装」与「重跑/升级」（见下方 stop 的判断）
+    local _had_config=0
+    if [[ -s /etc/hysteria/config.yaml ]]; then
+        _had_config=1
+    fi
+
     bash <(curl -fsSL https://get.hy2.sh/)
 
     if ! command -v hysteria &>/dev/null; then
@@ -15,9 +21,13 @@ install_hysteria2() {
         exit 1
     fi
 
-    # 官方脚本默认会 enable+start hysteria-server.service，
-    # 配置模块实现前先停止，避免空配置运行
-    systemctl stop hysteria-server.service 2>/dev/null || true
+    # 官方文档把 `systemctl enable --now` 列为手动步骤：官方脚本只生成示例配置。
+    # 仅在全新安装（安装前没有 config.yaml）时确保服务不以示例配置运行；
+    # 重跑/升级场景保持服务原状，由 configure_hysteria2 末尾统一 stop→start，
+    # 这样 _read_hysteria2 因 EOF 中止时，才真的做到「未重启服务」。
+    if (( _had_config == 0 )); then
+        systemctl stop hysteria-server.service 2>/dev/null || true
+    fi
 
     local hy_ver
     hy_ver=$(hysteria version 2>&1 | grep -oP '[\d.]+' | head -1)
@@ -54,6 +64,16 @@ _read_hysteria2() {
         log_error "读取输入失败（EOF / 非交互模式）：已中止，未改动任何配置、未重启服务"
         exit 1
     fi
+}
+
+# 跳跃间隔归一化：接受 "30" 或 "30s"，要求 >= 5 秒（官方 Port Hopping 文档下限），
+# 输出规范形式 "30s"；格式无效或小于 5s 返回非 0。
+# 注意用 10# 强制十进制，避免 "08" 被当成八进制报错。
+_hy2_norm_interval() {
+    local v="${1%s}"
+    [[ "$v" =~ ^[0-9]+$ ]] || return 1
+    (( 10#$v >= 5 )) || return 1
+    echo "$(( 10#$v ))s"
 }
 
 configure_hysteria2() {
@@ -419,20 +439,50 @@ configure_hysteria2() {
             fi
             break
         done
-        echo "跳跃时间模式:"
+        # 跳跃间隔是【客户端】配置项（transport.udp.hopInterval / minHopInterval /
+        # maxHopInterval），服务端 config.yaml 没有对应字段；这里收集后存 state，
+        # 并在步骤 16 输出客户端 transport 片段，否则这些输入就是白问。
+        echo "跳跃时间模式（仅客户端生效，稍后输出客户端配置片段）:"
         echo "  1. 固定间隔 (默认)"
         echo "  2. 随机间隔"
         _read_hysteria2 "输入序号 [1-2，默认 1]: " ph_mode
         if [[ -z "${ph_mode}" ]] || [[ "${ph_mode}" == "1" ]]; then
             portHoppingIntervalMode="fixed"
-            _read_hysteria2 "固定跳跃间隔 [默认: 30s，最低 5s]: " portHoppingHopInterval
-            portHoppingHopInterval="${portHoppingHopInterval:-30s}"
+            while true; do
+                _read_hysteria2 "固定跳跃间隔 [默认: 30s，最低 5s]: " portHoppingHopInterval
+                portHoppingHopInterval="${portHoppingHopInterval:-30s}"
+                if portHoppingHopInterval=$(_hy2_norm_interval "${portHoppingHopInterval}"); then
+                    break
+                fi
+                log_warn "间隔无效：需为 >= 5 的整数秒，例如 30s"
+            done
+            save_state "HYSTERIA2_PH_MODE" "fixed"
+            save_state "HYSTERIA2_PH_INTERVAL" "${portHoppingHopInterval}"
+            save_state "HYSTERIA2_PH_MIN" ""
+            save_state "HYSTERIA2_PH_MAX" ""
         else
             portHoppingIntervalMode="random"
-            _read_hysteria2 "最小跳跃间隔 [默认: 10s，最低 5s]: " portHoppingMinHopInterval
-            portHoppingMinHopInterval="${portHoppingMinHopInterval:-10s}"
-            _read_hysteria2 "最大跳跃间隔 [默认: 30s]: " portHoppingMaxHopInterval
-            portHoppingMaxHopInterval="${portHoppingMaxHopInterval:-30s}"
+            while true; do
+                _read_hysteria2 "最小跳跃间隔 [默认: 10s，最低 5s]: " portHoppingMinHopInterval
+                portHoppingMinHopInterval="${portHoppingMinHopInterval:-10s}"
+                if portHoppingMinHopInterval=$(_hy2_norm_interval "${portHoppingMinHopInterval}"); then
+                    break
+                fi
+                log_warn "间隔无效：需为 >= 5 的整数秒，例如 10s"
+            done
+            while true; do
+                _read_hysteria2 "最大跳跃间隔 [默认: 30s，须 >= 最小间隔]: " portHoppingMaxHopInterval
+                portHoppingMaxHopInterval="${portHoppingMaxHopInterval:-30s}"
+                if portHoppingMaxHopInterval=$(_hy2_norm_interval "${portHoppingMaxHopInterval}") \
+                   && (( ${portHoppingMaxHopInterval%s} >= ${portHoppingMinHopInterval%s} )); then
+                    break
+                fi
+                log_warn "间隔无效：需为 >= 5 的整数秒，且不小于最小间隔 ${portHoppingMinHopInterval}"
+            done
+            save_state "HYSTERIA2_PH_MODE" "random"
+            save_state "HYSTERIA2_PH_INTERVAL" ""
+            save_state "HYSTERIA2_PH_MIN" "${portHoppingMinHopInterval}"
+            save_state "HYSTERIA2_PH_MAX" "${portHoppingMaxHopInterval}"
         fi
         log_info "端口跳跃: ${portHoppingStart}-${portHoppingEnd} (${portHoppingIntervalMode})"
         save_state "HYSTERIA2_PH_START" "${portHoppingStart}"
@@ -441,6 +491,10 @@ configure_hysteria2() {
         log_info "端口跳跃: 不使用"
         save_state "HYSTERIA2_PH_START" ""
         save_state "HYSTERIA2_PH_END" ""
+        save_state "HYSTERIA2_PH_MODE" ""
+        save_state "HYSTERIA2_PH_INTERVAL" ""
+        save_state "HYSTERIA2_PH_MIN" ""
+        save_state "HYSTERIA2_PH_MAX" ""
     fi
 
     # ── 11. 写入配置文件 ──────────────────────────────────────
@@ -700,18 +754,41 @@ get_hy2_domain() {
 DOMAIN=$(get_hy2_domain)
 [[ -z "$DOMAIN" ]] && { echo "[Hysteria Hook] 无法读取域名"; exit 1; }
 
-ROOT_DOMAIN=$(echo "$DOMAIN" | sed 's/^[^.]*\.//')
-SRC_FULLCHAIN="/etc/letsencrypt/live/${ROOT_DOMAIN}/fullchain.pem"
-SRC_PRIVKEY="/etc/letsencrypt/live/${ROOT_DOMAIN}/privkey.pem"
+# 只处理覆盖本域名的证书：RENEWED_DOMAINS 为空格分隔，
+# 精确匹配，或匹配通配符 *.<上一级>（如 hy.example.com ↔ *.example.com）。
+MATCHED=0
+for d in $RENEWED_DOMAINS; do
+    if [[ "$d" == "$DOMAIN" || "$d" == "*.${DOMAIN#*.}" ]]; then
+        MATCHED=1
+        break
+    fi
+done
+[[ "$MATCHED" -eq 0 ]] && exit 0
 
-if [[ -f "$SRC_FULLCHAIN" && -f "$SRC_PRIVKEY" ]]; then
-    cp "$SRC_FULLCHAIN" /etc/hysteria/fullchain.pem
-    cp "$SRC_PRIVKEY"   /etc/hysteria/privkey.pem
+# 证书目录查找顺序与 configure_hysteria2 的「三段式」一致：
+#   本次续期的 lineage（certbot 提供，最权威）→ live/<域名> → live/<根域，取最后两段>
+# 旧版 hook 只用 sed 去掉第一段推导根域，与配置阶段的 awk 取最后两段不一致，
+# 且不找 live/<域名>：证书按具体域名签发时会一直「证书文件不存在，跳过」→ 到期不更新。
+ROOT_DOMAIN=$(echo "$DOMAIN" | awk -F. '{print $(NF-1)"."$NF}')
+SRC_DIR=""
+for cand in "${RENEWED_LINEAGE:-}" \
+            "/etc/letsencrypt/live/${DOMAIN}" \
+            "/etc/letsencrypt/live/${ROOT_DOMAIN}"; do
+    if [[ -n "$cand" && -f "$cand/fullchain.pem" && -f "$cand/privkey.pem" ]]; then
+        SRC_DIR="$cand"
+        break
+    fi
+done
+
+if [[ -n "$SRC_DIR" ]]; then
+    cp "$SRC_DIR/fullchain.pem" /etc/hysteria/fullchain.pem
+    cp "$SRC_DIR/privkey.pem"   /etc/hysteria/privkey.pem
     chown hysteria:hysteria /etc/hysteria/fullchain.pem /etc/hysteria/privkey.pem
     systemctl restart hysteria-server.service
-    echo "[Hysteria Hook] 证书已更新: ${DOMAIN}"
+    echo "[Hysteria Hook] 证书已更新: ${DOMAIN} (来源: ${SRC_DIR})"
 else
-    echo "[Hysteria Hook] 证书文件不存在，跳过: ${DOMAIN}"
+    echo "[Hysteria Hook] 证书文件不存在: ${DOMAIN}（已查 RENEWED_LINEAGE / live/${DOMAIN} / live/${ROOT_DOMAIN}）"
+    exit 1
 fi
 HOOK
     chmod +x /etc/letsencrypt/renewal-hooks/deploy/hysteria-cert.sh
@@ -758,6 +835,38 @@ HOOK
     [[ "${obfs_status}" == "true" ]] && log_info "混淆：     ${obfs_type}"
     [[ "${portHoppingStatus}" == "true" ]] && log_info "端口跳跃： ${portHoppingStart}-${portHoppingEnd}"
 
+    # ECH config list（客户端 tls.ech / URI 的 ech 参数）
+    # 官方：服务端启用 ECH 后仍接受不带 ECH 的客户端，所以客户端若没配这个值，
+    # 会静默退回明文 SNI 连上——看起来正常、实际没有 ECH 保护。
+    # ech.pem 里 ECH CONFIGS 块的 base64 正文（去掉 PEM 头尾并拼成一行）即 config list。
+    local ech_cfg="" ech_cfg_encoded=""
+    if [[ -n "${ech_public}" && -s /etc/hysteria/ech.pem ]]; then
+        ech_cfg=$(sed -n '/-----BEGIN ECH CONFIGS-----/,/-----END ECH CONFIGS-----/p' /etc/hysteria/ech.pem \
+            | grep -v -- '-----' | tr -d '\r\n ')
+        if [[ -n "${ech_cfg}" ]]; then
+            ech_cfg_encoded=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "${ech_cfg}" 2>/dev/null || echo "${ech_cfg}")
+            log_info "ECH：      外层 SNI ${ech_public}；客户端 tls.sni 填 ${HY2_DOMAIN}，tls.ech 填："
+            log_info "           ${ech_cfg}"
+        else
+            log_warn "ECH 已启用但未能从 /etc/hysteria/ech.pem 提取 config list；"
+            log_warn "  可在服务端日志里取：journalctl -u hysteria-server.service | grep 'ECH enabled'"
+        fi
+    fi
+
+    # 端口跳跃间隔是客户端配置，服务端不使用 —— 输出可直接粘贴的 transport 片段
+    if [[ "${portHoppingStatus}" == "true" ]]; then
+        log_info "客户端 transport 片段（跳跃间隔仅客户端生效）:"
+        echo "    transport:"
+        echo "      type: udp"
+        echo "      udp:"
+        if [[ "${portHoppingIntervalMode}" == "random" ]]; then
+            echo "        minHopInterval: ${portHoppingMinHopInterval}"
+            echo "        maxHopInterval: ${portHoppingMaxHopInterval}"
+        else
+            echo "        hopInterval: ${portHoppingHopInterval}"
+        fi
+    fi
+
     # 生成链接
     local hy2_pass_encoded
     hy2_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${HY2_PASS}', safe=''))" 2>/dev/null || echo "${HY2_PASS}")
@@ -765,10 +874,12 @@ HOOK
     local hy2_url_extra="sni=${HY2_DOMAIN}&insecure=0"
     [[ "${portHoppingStatus}" == "true" ]] && hy2_url_extra+="&mport=${portHoppingStart}-${portHoppingEnd}"
     [[ "${obfs_status}" == "true" ]] && hy2_url_extra+="&obfs=${obfs_type}&obfs-password=${hy2_pass_encoded}"
+    [[ -n "${ech_cfg_encoded}" ]] && hy2_url_extra+="&ech=${ech_cfg_encoded}"
     [[ "${congestion_mode}" == "brutal" && -n "${upload:-}" ]] && hy2_url_extra+="&up=${upload}"
     [[ "${congestion_mode}" == "brutal" && -n "${download:-}" ]] && hy2_url_extra+="&down=${download}"
 
-    log_info "链接：     hysteria2://${hy2_pass_encoded}@${HY2_DOMAIN}:443?${hy2_url_extra}#Hysteria2"
+    # 端口用实际监听端口 HY2_PORT（旧版写死 443，非 443 端口时链接直接失效）
+    log_info "链接：     hysteria2://${hy2_pass_encoded}@${HY2_DOMAIN}:${HY2_PORT}?${hy2_url_extra}#Hysteria2"
     echo ""
 }
 
