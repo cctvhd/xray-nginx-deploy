@@ -76,6 +76,32 @@ _hy2_norm_interval() {
     echo "$(( 10#$v ))s"
 }
 
+# YAML 双引号转义：转义反斜杠和双引号，外包双引号；输入为单行文本。
+_hy2_yaml_quote() {
+    local _s="$1"
+    _s="${_s//\\/\\\\}"
+    _s="${_s//\"/\\\"}"
+    printf '"%s"' "$_s"
+}
+
+# 读一个正整数：空输入用默认值；非法输入警告后重问，最多 3 次后用默认值。
+# 结果放在 _hy2_int_val 中（调用方自行赋值给目标变量）。
+_hy2_read_int() {
+    local _prompt="$1" _default="$2"
+    local _i _v
+    for _i in 1 2 3; do
+        _read_hysteria2 "$_prompt" _v
+        _v="${_v:-$_default}"
+        if [[ "$_v" =~ ^[0-9]+$ ]] && (( 10#$_v > 0 )); then
+            _hy2_int_val="$_v"
+            return 0
+        fi
+        log_warn "输入无效（需正整数），请重新输入 [默认: ${_default}]"
+    done
+    log_warn "多次输入无效，使用默认值 ${_default}"
+    _hy2_int_val="$_default"
+}
+
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
@@ -183,12 +209,12 @@ configure_hysteria2() {
             congestion_mode="brutal"
             congestion_type=""
             ignore_client_bandwidth="false"
-            _read_hysteria2 "到服务器的平均延迟 (ms) [默认: 200]: " delay
-            delay="${delay:-200}"
-            _read_hysteria2 "期望下行速度 (mbps) [默认: 50]: " download
-            download="${download:-50}"
-            _read_hysteria2 "期望上行速度 (mbps) [默认: 10]: " upload
-            upload="${upload:-10}"
+            _hy2_read_int "到服务器的平均延迟 (ms) [默认: 200]: " 200
+            delay="${_hy2_int_val}"
+            _hy2_read_int "期望下行速度 (mbps) [默认: 50]: " 50
+            download="${_hy2_int_val}"
+            _hy2_read_int "期望上行速度 (mbps) [默认: 10]: " 10
+            upload="${_hy2_int_val}"
             log_info "拥塞控制: Brutal / delay=${delay}ms dl=${download}mbps ul=${upload}mbps"
             save_state "HYSTERIA2_CONGESTION" "brutal"
             save_state "HYSTERIA2_UPLOAD" "${upload}"
@@ -374,14 +400,14 @@ configure_hysteria2() {
             masquerade_type="proxy"
             _read_hysteria2 "伪装代理地址 [默认: https://news.ycombinator.com/]: " masquerade_proxy
             masquerade_proxy="${masquerade_proxy:-https://news.ycombinator.com/}"
-            echo "是否附加 X-Forwarded-For / Host / Proto 请求头?"
-            echo "  1. 启用 (默认)"
-            echo "  2. 关闭"
-            _read_hysteria2 "输入序号 [1-2，默认 1]: " xfwd
-            if [[ "${xfwd}" == "2" ]]; then
-                masquerade_xforwarded="false"
-            else
+            echo "是否附加 X-Forwarded-For / Host / Proto 请求头?（会把探测者 IP 透传给目标站，官方默认关闭）"
+            echo "  1. 启用"
+            echo "  2. 关闭 (默认)"
+            _read_hysteria2 "输入序号 [1-2，默认 2]: " xfwd
+            if [[ "${xfwd}" == "1" ]]; then
                 masquerade_xforwarded="true"
+            else
+                masquerade_xforwarded="false"
             fi
             MASQUERADE_URL="${masquerade_proxy}"
             log_info "伪装: proxy / ${masquerade_proxy} (xForwarded=${masquerade_xforwarded})"
@@ -627,10 +653,10 @@ EOF
 masquerade:
   type: string
   string:
-    content: ${masquerade_string}
+    content: $(_hy2_yaml_quote "${masquerade_string}")
     headers:
       content-type: text/plain
-      custom-stuff: ${masquerade_stuff}
+      custom-stuff: $(_hy2_yaml_quote "${masquerade_stuff}")
     statusCode: 200
 EOF
             ;;
@@ -718,8 +744,13 @@ outbounds:
 EOF
 
     # trafficStats（参考 hy2.sh: 1770-1775）
+    # 端口首次随机生成后存 state，以后复用；每次重配都变会断监控/防火墙规则。
     local ts_port
-    ts_port=$(( (RANDOM % (65534 - 10001)) + 10001 ))
+    ts_port="$(get_state "HYSTERIA2_STATS_PORT" "")"
+    if [[ -z "${ts_port}" ]] || ! [[ "${ts_port}" =~ ^[0-9]+$ ]] || (( ts_port < 10001 || ts_port > 65534 )); then
+        ts_port=$(( (RANDOM % (65534 - 10001)) + 10001 ))
+        save_state "HYSTERIA2_STATS_PORT" "${ts_port}"
+    fi
     [[ "${ts_port}" == "${HY2_PORT}" ]] && ts_port=$(( HY2_PORT + 1 ))
     cat >> "$yaml" << EOF
 trafficStats:
