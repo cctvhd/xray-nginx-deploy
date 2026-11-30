@@ -308,16 +308,24 @@ configure_hysteria2() {
     elif [[ "${obfs_num}" == "3" ]]; then
         obfs_status="true"
         obfs_type="salamander"
-        obfs_pass="${HY2_PASS}"
-        log_info "混淆: salamander (密码=认证口令)"
+        obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
+        if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
+            log_info "混淆: salamander (密码=认证口令，未设独立混淆密码)"
+        else
+            log_info "混淆: salamander (密码=独立混淆密码)"
+        fi
         save_state "HYSTERIA2_OBFS" "salamander"
         save_state "HYSTERIA2_ECH" ""
         save_state "HYSTERIA2_ECH_PUBLIC" ""
     elif [[ "${obfs_num}" == "4" ]]; then
         obfs_status="true"
         obfs_type="gecko"
-        obfs_pass="${HY2_PASS}"
-        log_info "混淆: gecko (实验性，密码=认证口令)"
+        obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
+        if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
+            log_info "混淆: gecko (实验性，密码=认证口令，未设独立混淆密码)"
+        else
+            log_info "混淆: gecko (实验性，密码=独立混淆密码)"
+        fi
         save_state "HYSTERIA2_OBFS" "gecko"
         save_state "HYSTERIA2_ECH" ""
         save_state "HYSTERIA2_ECH_PUBLIC" ""
@@ -875,12 +883,13 @@ HOOK
     fi
 
     # 生成链接
-    local hy2_pass_encoded
+    local hy2_pass_encoded obfs_pass_encoded
     hy2_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${HY2_PASS}', safe=''))" 2>/dev/null || echo "${HY2_PASS}")
+    obfs_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${obfs_pass}', safe=''))" 2>/dev/null || echo "${obfs_pass}")
 
     local hy2_url_extra="sni=${HY2_DOMAIN}&insecure=0"
     [[ "${portHoppingStatus}" == "true" ]] && hy2_url_extra+="&mport=${portHoppingStart}-${portHoppingEnd}"
-    [[ "${obfs_status}" == "true" ]] && hy2_url_extra+="&obfs=${obfs_type}&obfs-password=${hy2_pass_encoded}"
+    [[ "${obfs_status}" == "true" ]] && hy2_url_extra+="&obfs=${obfs_type}&obfs-password=${obfs_pass_encoded}"
     [[ -n "${ech_cfg_encoded}" ]] && hy2_url_extra+="&ech=${ech_cfg_encoded}"
     [[ "${congestion_mode}" == "brutal" && -n "${upload:-}" ]] && hy2_url_extra+="&up=${upload}"
     [[ "${congestion_mode}" == "brutal" && -n "${download:-}" ]] && hy2_url_extra+="&down=${download}"
