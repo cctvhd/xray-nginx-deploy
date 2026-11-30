@@ -210,6 +210,7 @@ configure_hysteria2() {
     # 默认 Brutal（激进），可选 BBR / Reno
     local congestion_mode congestion_type bbr_profile
     local ignore_client_bandwidth delay download upload
+    local disable_loss_comp="false"
 
     echo ""
     echo "请选择拥塞控制模式:"
@@ -260,6 +261,20 @@ configure_hysteria2() {
             save_state "HYSTERIA2_CONGESTION" "brutal"
             save_state "HYSTERIA2_UPLOAD" "${upload}"
             save_state "HYSTERIA2_DOWNLOAD" "${download}"
+            # Brutal 丢包补偿开关：默认开（补偿）；关掉后严格按设定速率发。
+            # 只影响服务端发送 = 客户端下载；上传方向是客户端的事，与此无关。
+            echo "Brutal 丢包补偿（丢包时超发一点补速度，默认开启）:"
+            echo "  1. 开启补偿 (默认)"
+            echo "  2. 关闭补偿 (disableLossCompensation: true)"
+            _read_hysteria2 "输入序号 [1-2，默认 1]: " _losscomp_num
+            if [[ "${_losscomp_num}" == "2" ]]; then
+                disable_loss_comp="true"
+                log_info "丢包补偿: 关闭（仅影响服务端发送=客户端下载）"
+            else
+                disable_loss_comp="false"
+                log_info "丢包补偿: 开启"
+            fi
+            save_state "HYSTERIA2_DISABLE_LOSS_COMP" "${disable_loss_comp}"
             ;;
     esac
 
@@ -293,6 +308,7 @@ configure_hysteria2() {
     # （官方文档：ECH matters in bare mode ... ECH adds nothing）。
     local obfs_status obfs_type obfs_pass ech_public ech_enabled
     obfs_status="false"; obfs_type=""; obfs_pass=""
+    local gecko_min="" gecko_max=""
     ech_public=""; ech_enabled="false"
     echo ""
     echo "伪装模式?"
@@ -396,6 +412,37 @@ configure_hysteria2() {
         save_state "HYSTERIA2_OBFS" "gecko"
         save_state "HYSTERIA2_ECH" ""
         save_state "HYSTERIA2_ECH_PUBLIC" ""
+        # Gecko 分片大小：默认留空（官方 512/1200）；填了就校验 0 < min ≤ max ≤ 2048，
+        # max 超过 1452 时提醒（超过路径 MTU 会被分片/丢包），但不强制拦截。
+        local _gmin_raw _gmax_raw
+        _read_hysteria2 "Gecko 最小分片字节 [默认留空=官方 512]: " _gmin_raw
+        _read_hysteria2 "Gecko 最大分片字节 [默认留空=官方 1200]: " _gmax_raw
+        gecko_min=""; gecko_max=""
+        if [[ -n "${_gmin_raw}" || -n "${_gmax_raw}" ]]; then
+            local _gmin="${_gmin_raw:-512}" _gmax="${_gmax_raw:-1200}"
+            local _tries=0 _ok="false"
+            while (( _tries < 3 )); do
+                if [[ ${_gmin} =~ ^[0-9]+$ ]] && [[ ${_gmax} =~ ^[0-9]+$ ]] && (( 10#${_gmin} > 0 && 10#${_gmin} <= 10#${_gmax} && 10#${_gmax} <= 2048 )); then
+                    _ok="true"; break
+                fi
+                log_warn "输入无效（需 0 < 最小 ≤ 最大 ≤ 2048），请重输"
+                _read_hysteria2 "Gecko 最小分片字节 [默认 512]: " _gmin_raw
+                _read_hysteria2 "Gecko 最大分片字节 [默认 1200]: " _gmax_raw
+                _gmin="${_gmin_raw:-512}"; _gmax="${_gmax_raw:-1200}"
+                (( _tries++ )) || true
+            done
+            if [[ "${_ok}" == "true" ]]; then
+                gecko_min="${_gmin}"; gecko_max="${_gmax}"
+                if (( 10#${gecko_max} > 1452 )); then
+                    log_warn "最大分片 ${gecko_max} 超过路径 MTU 安全值 1452，可能被分片/丢包，建议 ≤1452"
+                fi
+                log_info "Gecko 分片: ${gecko_min}/${gecko_max}"
+            else
+                log_warn "多次输入无效，改用官方默认（不写 min/max）"
+            fi
+        fi
+        save_state "HYSTERIA2_GECKO_MIN" "${gecko_min}"
+        save_state "HYSTERIA2_GECKO_MAX" "${gecko_max}"
     else
         obfs_status="false"
         obfs_type=""
@@ -648,6 +695,10 @@ obfs:
   ${obfs_type}:
     password: ${obfs_pass}
 EOF
+        if [[ "${obfs_type}" == "gecko" ]]; then
+            [[ -n "${gecko_min:-}" ]] && echo "    minPacketSize: ${gecko_min}" >> "$yaml"
+            [[ -n "${gecko_max:-}" ]] && echo "    maxPacketSize: ${gecko_max}" >> "$yaml"
+        fi
     fi
 
     # quic（参考 hy2.sh: 1608-1618）
@@ -682,6 +733,9 @@ bandwidth:
   up: ${brutal_dl:-${download}} mbps
   down: ${brutal_ul:-${upload}} mbps
 EOF
+        if [[ "${disable_loss_comp:-false}" == "true" ]]; then
+            echo "  disableLossCompensation: true" >> "$yaml"
+        fi
     fi
 
     # speedTest（参考 hy2.sh: 1655）
@@ -980,6 +1034,10 @@ HOOK
     local hy2_url_extra="sni=${HY2_DOMAIN}&insecure=0"
     [[ "${portHoppingStatus}" == "true" ]] && hy2_url_extra+="&mport=${portHoppingStart}-${portHoppingEnd}"
     [[ "${obfs_status}" == "true" ]] && hy2_url_extra+="&obfs=${obfs_type}&obfs-password=${obfs_pass_encoded}"
+    if [[ "${obfs_type}" == "gecko" ]]; then
+        [[ -n "${gecko_min:-}" ]] && hy2_url_extra+="&minPacketSize=${gecko_min}"
+        [[ -n "${gecko_max:-}" ]] && hy2_url_extra+="&maxPacketSize=${gecko_max}"
+    fi
     [[ -n "${ech_cfg_encoded}" ]] && hy2_url_extra+="&ech=${ech_cfg_encoded}"
     [[ "${congestion_mode}" == "brutal" && -n "${upload:-}" ]] && hy2_url_extra+="&up=${upload}"
     [[ "${congestion_mode}" == "brutal" && -n "${download:-}" ]] && hy2_url_extra+="&down=${download}"
