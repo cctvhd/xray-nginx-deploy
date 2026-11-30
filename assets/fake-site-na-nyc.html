@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>New York City · A First-Timer's Guide</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: Georgia, 'Times New Roman', serif; color: #2b2b2b; background: #f8f6f2; line-height: 1.6; }
+  .topbar { background: #2b3a5a; color: #d8e0f0; font-size: 13px; padding: 8px 0; }
+  .topbar .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; display: flex; justify-content: space-between; }
+  header { background: #fff; border-bottom: 3px solid #2b3a5a; }
+  header .wrap { max-width: 1080px; margin: 0 auto; padding: 22px 20px; display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  h1 { font-size: 26px; color: #2b3a5a; letter-spacing: .5px; }
+  h1 span { display: block; font-size: 13px; color: #6a7a9a; font-weight: normal; letter-spacing: 2px; text-transform: uppercase; }
+  nav a { color: #2b3a5a; text-decoration: none; margin-left: 22px; font-size: 15px; }
+  nav a:hover { text-decoration: underline; }
+  .hero { background: #3a4a6a; color: #fff; padding: 56px 20px; text-align: center; }
+  .hero h2 { font-size: 34px; margin-bottom: 12px; font-weight: normal; }
+  .hero p { font-size: 17px; max-width: 640px; margin: 0 auto; opacity: .92; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  section { padding: 40px 0 8px; }
+  h3 { font-size: 22px; color: #2b3a5a; border-bottom: 2px solid #c8d4e4; padding-bottom: 8px; margin-bottom: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+  .card { background: #fff; border: 1px solid #ddd8cc; padding: 20px; }
+  .card h4 { font-size: 17px; color: #2b3a5a; margin-bottom: 6px; }
+  .card p { font-size: 14px; color: #555; }
+  .card .meta { font-size: 12px; color: #888; margin-top: 10px; text-transform: uppercase; letter-spacing: 1px; }
+  ol.days { list-style: none; counter-reset: day; }
+  ol.days li { background: #fff; border-left: 4px solid #2b3a5a; padding: 14px 16px; margin-bottom: 10px; font-size: 15px; counter-increment: day; }
+  ol.days li::before { content: "Day " counter(day) ". "; font-weight: bold; color: #2b3a5a; }
+  footer { background: #2b3a5a; color: #d0d8e8; margin-top: 48px; padding: 32px 0; font-size: 14px; }
+  footer .wrap { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px; }
+  footer h5 { color: #fff; margin-bottom: 8px; font-size: 15px; }
+  footer a { color: #d0d8e8; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="wrap"><span>New York City — five boroughs, one island at the center</span><span>New York · USA</span></div></div>
+<header><div class="wrap">
+  <h1>New York City<span>A First-Timer's Guide</span></h1>
+  <nav><a href="#days">Three Days</a><a href="#eat">Eat</a><a href="#parks">Parks</a><a href="#visit">Visit</a></nav>
+</div></header>
+<div class="hero">
+  <h2>The City That Never Sleeps (and Rarely Sits Down)</h2>
+  <p>Three days is barely enough. Here's a first-timer's route through the essential Manhattan, with room to wander.</p>
+</div>
+<div class="wrap">
+  <section id="days">
+    <h3>Three Days</h3>
+    <ol class="days">
+      <li><b>Downtown.</b> Start at the Staten Island Ferry (free, best skyline view), walk through Battery Park, then up through the Financial District to the 9/11 Memorial and One World Observatory.</li>
+      <li><b>Midtown &amp; Central Park.</b> Grand Central Terminal, the New York Public Library, Fifth Avenue, then into Central Park — the reservoir loop, Bethesda Terrace, the Mall. End at the Met if you have energy left.</li>
+      <li><b>Downtown Brooklyn &amp; the High Line.</b> Walk the Brooklyn Bridge in the morning, explore DUMBO, then back to Manhattan for the High Line and the Whitney Museum in the Meatpacking District.</li>
+    </ol>
+  </section>
+  <section id="eat">
+    <h3>Eat</h3>
+    <div class="grid">
+      <div class="card"><h4>Bagels &amp; Pizza</h4><p>A proper New York bagel (boiled, then baked) and a foldable slice are rites of passage. Ask a local for their spot — everyone has one.</p><div class="meta">Breakfast · Lunch</div></div>
+      <div class="card"><h4>Food Halls</h4><p>Chelsea Market, the Essex Market and the Time Out Market gather dozens of stalls under one roof — good when a group can't agree.</p><div class="meta">Markets · Groups</div></div>
+      <div class="card"><h4>Neighborhoods</h4><p>Chinatown for dumplings, the East Village for ramen, Jackson Heights for everything. The best food is rarely in Midtown.</p><div class="meta">Queens · Brooklyn</div></div>
+    </div>
+  </section>
+  <section id="parks">
+    <h3>Parks &amp; Views</h3>
+    <p>Central Park is the obvious one, but don't miss the High Line (a park built on an old elevated railway), Brooklyn Bridge Park (the skyline from across the river) and the Cloisters in Fort Tryon Park, up at the northern tip of Manhattan, where a medieval museum sits in a garden overlooking the Hudson.</p>
+  </section>
+  <section id="visit">
+    <h3>Visit Information</h3>
+    <div class="grid">
+      <div class="card"><h4>Getting Around</h4><p>The subway runs 24 hours and goes everywhere. Get a MetroCard or use contactless payment. Walking is often faster below 14th Street.</p></div>
+      <div class="card"><h4>Best Time</h4><p>April to June and September to October. Summer is hot and crowded; winter is cold but the city is beautiful in snow.</p></div>
+      <div class="card"><h4>Staying</h4><p>Hotels are expensive. Consider Brooklyn or Long Island City for better value, both a short subway ride from Manhattan.</p></div>
+    </div>
+  </section>
+</div>
+<footer><div class="wrap">
+  <div><h5>New York City Guide</h5><p>New York, USA.<br>An independent first-timer's guide.</p></div>
+  <div><h5>Explore</h5><p><a href="#days">Three Days</a><br><a href="#eat">Eat</a><br><a href="#parks">Parks</a></p></div>
+  <div><h5>Note</h5><p>Opening times, prices and subway details are illustrative. Check locally before travelling.</p></div>
+</div></footer>
+</body>
+</html>
