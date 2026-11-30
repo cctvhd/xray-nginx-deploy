@@ -37,6 +37,8 @@ load_existing_params() {
     HYSTERIA2_CONGESTION=$(get_state "HYSTERIA2_CONGESTION")
     HYSTERIA2_UPLOAD=$(get_state "HYSTERIA2_UPLOAD")
     HYSTERIA2_DOWNLOAD=$(get_state "HYSTERIA2_DOWNLOAD")
+    HYSTERIA2_GECKO_MIN=$(get_state "HYSTERIA2_GECKO_MIN")
+    HYSTERIA2_GECKO_MAX=$(get_state "HYSTERIA2_GECKO_MAX")
     NAIVE_DOMAIN=$(get_state "NAIVE_DOMAIN")
     NAIVE_USER=$(get_state "NAIVE_USER")
     NAIVE_PASS=$(get_state "NAIVE_PASS")
@@ -390,6 +392,10 @@ print(urllib.parse.quote('${HYSTERIA2_OBFS_PASSWORD}', safe=''))
     local extra_params="sni=${HYSTERIA2_DOMAIN}&insecure=0"
     [[ -n "${HYSTERIA2_PH_START:-}" && -n "${HYSTERIA2_PH_END:-}" ]] && extra_params+="&mport=${HYSTERIA2_PH_START}-${HYSTERIA2_PH_END}"
     [[ -n "${HYSTERIA2_OBFS:-}" ]] && extra_params+="&obfs=${HYSTERIA2_OBFS}&obfs-password=${obfs_password_encoded}"
+    if [[ "${HYSTERIA2_OBFS:-}" == "gecko" ]]; then
+        [[ -n "${HYSTERIA2_GECKO_MIN:-}" ]] && extra_params+="&minPacketSize=${HYSTERIA2_GECKO_MIN}"
+        [[ -n "${HYSTERIA2_GECKO_MAX:-}" ]] && extra_params+="&maxPacketSize=${HYSTERIA2_GECKO_MAX}"
+    fi
     if [[ -n "${HYSTERIA2_ECH:-}" ]]; then
         # 只取 ECH CONFIGS 块 —— 同文件里的 ECH KEYS 是服务端私钥，绝不能进订阅
         local _ech_cfg
