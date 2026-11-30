@@ -313,11 +313,19 @@ run_firewall_nftables() {
     nft -f "$config"
 
     # flush ruleset 会清掉 hysteria 启动时自建的端口跳跃 redirect 表，
-    # 端口跳跃启用时需重启 hysteria 让其重建（crowdsec 表靠 bouncer 每 10s 自愈，无需干预）
+    # 以及 crowdsec bouncer 自建的封禁表。
+    # 端口跳跃启用时需重启 hysteria 让其重建；
+    # crowdsec bouncer 不会在 flush 后自动重建表（实测：flush 后等几分钟
+    # 表仍不存在，必须重启 bouncer 才会重建），所以这里也重启它。
     if [[ -n "$(get_state "HYSTERIA2_PH_START" "")" ]] \
         && systemctl is-active --quiet hysteria-server 2>/dev/null; then
         log_step "重启 hysteria-server 以重建端口跳跃 redirect 表..."
         systemctl restart hysteria-server
+    fi
+
+    if systemctl is-active --quiet crowdsec-firewall-bouncer 2>/dev/null; then
+        log_step "重启 crowdsec-firewall-bouncer 以重建封禁表..."
+        systemctl restart crowdsec-firewall-bouncer
     fi
 
     save_state "FIREWALL_BACKEND" "nftables"
