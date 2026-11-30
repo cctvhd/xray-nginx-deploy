@@ -261,6 +261,65 @@ $(_firewall_build_porthopping_udp)
 CONF
 }
 
+# 写配置 + 验证 + 加载 + 重启相关服务（hysteria / crowdsec bouncer）。
+# 供交互入口 run_firewall_nftables 和无交互刷新 firewall_refresh_from_state 共用。
+_firewall_apply_config() {
+    local config="$1" ssh_ports="$2" extra_tcp="$3" extra_udp="$4" dual_stack="$5"
+    _firewall_write_nft_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack"
+    log_step "验证 nftables 配置..."
+    if ! nft -c -f "$config"; then
+        log_error "nftables 配置验证失败: ${config}"
+        return 1
+    fi
+
+    systemctl enable nftables >/dev/null 2>&1 || true
+    systemctl restart nftables
+    nft -f "$config"
+
+    # flush ruleset 会清掉 hysteria 启动时自建的端口跳跃 redirect 表，
+    # 以及 crowdsec bouncer 自建的封禁表。
+    # 端口跳跃启用时需重启 hysteria 让其重建；
+    # crowdsec bouncer 不会在 flush 后自动重建表（实测：flush 后等几分钟
+    # 表仍不存在，必须重启 bouncer 才会重建），所以这里也重启它。
+    if [[ -n "$(get_state "HYSTERIA2_PH_START" "")" ]] \
+        && systemctl is-active --quiet hysteria-server 2>/dev/null; then
+        log_step "重启 hysteria-server 以重建端口跳跃 redirect 表..."
+        systemctl restart hysteria-server
+    fi
+
+    if systemctl is-active --quiet crowdsec-firewall-bouncer 2>/dev/null; then
+        log_step "重启 crowdsec-firewall-bouncer 以重建封禁表..."
+        systemctl restart crowdsec-firewall-bouncer
+    fi
+
+    save_state "FIREWALL_BACKEND" "nftables"
+    save_state "FIREWALL_NFT_CONFIG" "$config"
+    save_state "FIREWALL_SSH_PORTS" "$ssh_ports"
+    save_state "FIREWALL_EXTRA_TCP" "$extra_tcp"
+    save_state "FIREWALL_EXTRA_UDP" "$extra_udp"
+    save_state "FIREWALL_DUAL_STACK" "$dual_stack"
+    save_state "CONF_FIREWALL" "1"
+    return 0
+}
+
+# 用 state 里已存的值（无交互）重新生成并加载防火墙配置。
+# 供 hysteria2 换跳跃段后调用，清理旧段的放行规则。
+# 若从未配过防火墙（无 state），按当前 SSH 端口 + 默认双栈生成。
+firewall_refresh_from_state() {
+    local config ssh_ports extra_tcp extra_udp dual_stack
+    if ! command -v nft >/dev/null 2>&1; then
+        log_step "安装 nftables..."
+        _firewall_install_pkg "nftables"
+    fi
+    config=$(_firewall_detect_nft_config_path)
+    ssh_ports=$(get_state "FIREWALL_SSH_PORTS" "")
+    [[ -z "$ssh_ports" ]] && ssh_ports=$(_firewall_current_ssh_ports)
+    extra_tcp=$(get_state "FIREWALL_EXTRA_TCP" "")
+    extra_udp=$(get_state "FIREWALL_EXTRA_UDP" "")
+    dual_stack=$(get_state "FIREWALL_DUAL_STACK" "true")
+    _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack"
+}
+
 run_firewall_nftables() {
     log_step "========== nftables 防火墙安装与配置 =========="
 
@@ -301,40 +360,7 @@ run_firewall_nftables() {
         return 1
     fi
 
-    _firewall_write_nft_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack"
-    log_step "验证 nftables 配置..."
-    if ! nft -c -f "$config"; then
-        log_error "nftables 配置验证失败: ${config}"
-        return 1
-    fi
-
-    systemctl enable nftables >/dev/null 2>&1 || true
-    systemctl restart nftables
-    nft -f "$config"
-
-    # flush ruleset 会清掉 hysteria 启动时自建的端口跳跃 redirect 表，
-    # 以及 crowdsec bouncer 自建的封禁表。
-    # 端口跳跃启用时需重启 hysteria 让其重建；
-    # crowdsec bouncer 不会在 flush 后自动重建表（实测：flush 后等几分钟
-    # 表仍不存在，必须重启 bouncer 才会重建），所以这里也重启它。
-    if [[ -n "$(get_state "HYSTERIA2_PH_START" "")" ]] \
-        && systemctl is-active --quiet hysteria-server 2>/dev/null; then
-        log_step "重启 hysteria-server 以重建端口跳跃 redirect 表..."
-        systemctl restart hysteria-server
-    fi
-
-    if systemctl is-active --quiet crowdsec-firewall-bouncer 2>/dev/null; then
-        log_step "重启 crowdsec-firewall-bouncer 以重建封禁表..."
-        systemctl restart crowdsec-firewall-bouncer
-    fi
-
-    save_state "FIREWALL_BACKEND" "nftables"
-    save_state "FIREWALL_NFT_CONFIG" "$config"
-    save_state "FIREWALL_SSH_PORTS" "$ssh_ports"
-    save_state "FIREWALL_EXTRA_TCP" "$extra_tcp"
-    save_state "FIREWALL_EXTRA_UDP" "$extra_udp"
-    save_state "FIREWALL_DUAL_STACK" "$dual_stack"
-    save_state "CONF_FIREWALL" "1"
+    _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack" || return 1
 
     log_info "nftables 防火墙配置完成"
 }
