@@ -167,6 +167,8 @@ printlastlog
 banner
 syslogfacility
 loglevel
+compression
+rekeylimit
 EOF
 }
 
@@ -335,6 +337,9 @@ _security_verify_effective_config() {
     _security_require_effective_value "$effective" "gatewayports" "$gateway_ports" || return 1
     _security_require_effective_value "$effective" "permittunnel" "$permit_tunnel" || return 1
     _security_require_effective_value "$effective" "allowstreamlocalforwarding" "no" || return 1
+    _security_require_effective_value "$effective" "compression" "no" || return 1
+    # sshd -T normalizes RekeyLimit to bytes+seconds: 1G 1h -> 1073741824 3600
+    _security_require_effective_value "$effective" "rekeylimit" "1073741824 3600" || return 1
     _security_require_effective_value "$effective" "maxauthtries" "3" || return 1
     _security_require_effective_value "$effective" "logingracetime" "30" || return 1
     _security_require_effective_value "$effective" "maxsessions" "3" || return 1
@@ -612,7 +617,7 @@ run_security_ssh() {
     esac
 
     local dropin_dir="/etc/ssh/sshd_config.d"
-    local dropin="${dropin_dir}/99-xray-deploy-security.conf"
+    local dropin="${dropin_dir}/10-xray-deploy-security.conf"
     SECURITY_MODIFIED_DROPINS=()
     SECURITY_MAIN_CONF_BACKUP=""
     SECURITY_CRYPTO_POLICY_BACKUP=""
@@ -663,6 +668,8 @@ run_security_ssh() {
         echo "MaxStartups 3:30:10"
         echo "PermitTunnel ${permit_tunnel}"
         echo "AllowStreamLocalForwarding no"
+        echo "Compression no"
+        echo "RekeyLimit 1G 1h"
         echo "StrictModes yes"
         echo "IgnoreRhosts yes"
         echo "TCPKeepAlive yes"
