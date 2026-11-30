@@ -1116,6 +1116,19 @@ generate_sni_map() {
         echo "        ${NAIVE_DOMAIN}       127.0.0.1:8370;"
     fi
 
+    # Hysteria2 域名 → 网站 (8380, 与 xhttp CDN 共用落点)。
+    # Hysteria2 本体走 UDP 443 直连，不经过 stream；这里只解决浏览器
+    # 访问 https://<hy2域名> 时的落点——没有这条就落到 default 陷阱端口，
+    # 浏览器看到自签 localhost 证书报错。
+    local _hy2_domain="${HYSTERIA2_DOMAIN:-$(get_state 'HYSTERIA2_DOMAIN' '')}"
+    if [[ -n "$_hy2_domain" && -z "${seen_sni[$_hy2_domain]:-}" ]]; then
+        [[ $had_output -eq 1 ]] && echo ""
+        echo "        # -- Hysteria2 域名 → 网站 (8380) ------------------------"
+        echo "        ${_hy2_domain}       127.0.0.1:8380;"
+        seen_sni["$_hy2_domain"]=1
+        had_output=1
+    fi
+
     # DoH 入口（独立落点才走这里）。域名在 modules/mosdns.sh 的
     # configure_doh_entry 里选定。
     #
@@ -2122,6 +2135,53 @@ ${_doh_inc_xhttp}
             access_log off;
         }
         try_files \$uri \$uri/ /index.html;
+    }
+}
+CONF
+    fi
+
+    # Hysteria2 域名网站 (仅静态伪装站，无代理 location)。
+    # Hysteria2 本体走 UDP 443 直连，不经过 stream；这个块只服务浏览器
+    # 访问 https://<hy2域名>。没有它，该域会落到 default 陷阱端口，
+    # 浏览器看到自签 localhost 证书报错。
+    local _hy2_domain="${HYSTERIA2_DOMAIN:-$(get_state 'HYSTERIA2_DOMAIN' '')}"
+    if [[ -n "$_hy2_domain" ]]; then
+        local hy2_root hy2_cert
+        hy2_root=$(get_root_domain "$_hy2_domain")
+        hy2_cert=$(get_state "CERT_PATH_${hy2_root//./_}" "")
+        [[ -z "$hy2_cert" ]] && hy2_cert="/etc/letsencrypt/live/${hy2_root}"
+
+        mkdir -p "/var/www/${_hy2_domain}"
+        generate_fake_site "/var/www/${_hy2_domain}" 0
+
+        cat >> "$_out" << CONF
+
+# ===================================================================
+# Hysteria2 ${_hy2_domain} — 网站 (仅静态伪装站)
+# ===================================================================
+server {
+    listen 127.0.0.1:8380 ssl proxy_protocol;
+    http2  on;
+    server_name ${_hy2_domain};
+
+    ssl_certificate     ${hy2_cert}/fullchain.pem;
+    ssl_certificate_key ${hy2_cert}/privkey.pem;
+
+    access_log /var/log/nginx/${_hy2_domain}.log    main buffer=32k flush=5m;
+    error_log  /var/log/nginx/${_hy2_domain}.err.log warn;
+
+    server_tokens off;
+
+    location /_fake {
+        root      /var/www/${_hy2_domain};
+        index     index.html;
+        try_files /index.html =200;
+    }
+
+    location / {
+        root  /var/www/${_hy2_domain};
+        index index.html;
+        try_files \$uri \$uri/ /index.html =404;
     }
 }
 CONF
