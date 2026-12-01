@@ -1309,6 +1309,21 @@ WGJSON
 generate_xray_config() {
     log_step "生成 Xray 配置文件..."
 
+    # 端口占用检查：Xray 的 5 个入站端口被别的进程占了，服务必然启动失败；
+    # 提前拦截，别等到 restart 才报错。正在跑的 xray 自己占着是正常的（重配时
+    # 重启会替换它），要排除。
+    local _xray_ports="8300 8310 8320 8325 4431"
+    local _p _xray_listener
+    for _p in ${_xray_ports}; do
+        _xray_listener=$(ss -tlnp 2>/dev/null | grep -E ":${_p}([[:space:]]|$)" | grep -v '"xray"' || true)
+        if [[ -n "$_xray_listener" ]]; then
+            log_error "端口 127.0.0.1:${_p} 已被其他进程占用，Xray 无法启动："
+            log_error "  ${_xray_listener}"
+            log_error "请先停掉占用该端口的服务，或改掉它的端口，再重配 Xray"
+            return 1
+        fi
+    done
+
     # PROXY 头开关：每次生成从 state 读最新值（不覆盖用户 config.env 设置）
     FALLBACK_PROXY_PROTOCOL=$(get_state "FALLBACK_PROXY_PROTOCOL" "0")
     DECOY_SELF_PROXY_PROTOCOL=$(get_state "DECOY_SELF_PROXY_PROTOCOL" "0")
