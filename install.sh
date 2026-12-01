@@ -3359,6 +3359,7 @@ upgrade_collect_remote_versions() {
         UPGRADE_REMOTE_VERSIONS[$comp]=$(cat "${tmp_dir}/${comp}" 2>/dev/null || true)
     done
     rm -rf "$tmp_dir"
+    UPGRADE_REMOTE_VERSIONS_TS=$(date +%s)
 }
 
 restart_service_if_configured() {
@@ -4060,16 +4061,16 @@ upgrade_menu_line() {
 }
 
 do_upgrade_menu() {
-    clear
-    echo ""
-    echo -e "${BLUE}================ 升级组件 ================${NC}"
-    echo "  正在查询远程版本（5s 超时）..."
-    upgrade_collect_remote_versions
-
     while true; do
         clear
         echo ""
         echo -e "${BLUE}================ 升级组件 ================${NC}"
+        # “最新”超过 2 分钟就重新查一次，否则升完回来还显示旧的最新
+        # （当前版本每次都现读，只有最新是缓存的）
+        if [[ $(( $(date +%s) - ${UPGRADE_REMOTE_VERSIONS_TS:-0} )) -ge 120 ]]; then
+            echo "  正在查询远程版本（5s 超时）..."
+            upgrade_collect_remote_versions
+        fi
         upgrade_menu_line 1 "Nginx"      nginx
         upgrade_menu_line 2 "Xray"       xray
         upgrade_menu_line 3 "Sing-Box"   singbox
