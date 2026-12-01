@@ -3657,8 +3657,19 @@ run_upgrade_component() {
     esac
 
     if [[ "$component" == "all" ]]; then
-        for component in nginx xray singbox hysteria2 naive mosdns; do
-            run_upgrade_component "$component"
+        # 先并行刷新各组件远程版本（后台子 shell），再按顺序逐个比对；
+        # 只有“当前与远程都已知且当前 < 远程”才升级，其余直接跳过
+        # （已是最新、或查不到版本时不重装），保证一个升完再升下一个。
+        upgrade_collect_remote_versions
+        local c cur rem
+        for c in nginx xray singbox hysteria2 naive mosdns; do
+            cur=$(upgrade_command_version "$c" 2>/dev/null || true)
+            rem="${UPGRADE_REMOTE_VERSIONS[$c]:-}"
+            if [[ -n "$cur" && -n "$rem" ]] && ! ver_ge "$cur" "$rem"; then
+                run_upgrade_component "$c"
+            else
+                log_info "$(upgrade_component_label "$c") 已是最新 (${cur:-未知})，跳过"
+            fi
         done
         return 0
     fi
@@ -3946,7 +3957,7 @@ do_upgrade_menu() {
 
         if [[ "$component" == "all" ]]; then
             local pending=() c cur rem
-            for c in nginx xray singbox hysteria2 naive; do
+            for c in nginx xray singbox hysteria2 naive mosdns; do
                 cur=$(upgrade_command_version "$c")
                 rem="${UPGRADE_REMOTE_VERSIONS[$c]:-}"
                 if [[ -n "$rem" && -n "$cur" ]] && ! ver_ge "$cur" "$rem"; then
@@ -3965,9 +3976,9 @@ do_upgrade_menu() {
                 read -rp "按回车继续..." _
                 continue
             fi
-            for c in "${pending[@]}"; do
-                start_upgrade_job "$c"
-            done
+            # 只起一个后台任务跑 all：all 内部会重新比对版本、按顺序逐个升，
+            # 避免每个组件各起一个任务抢升级锁（只剩一个能拿到锁，其余直接失败）。
+            start_upgrade_job all
             read -rp "按回车继续..." _
             continue
         fi
