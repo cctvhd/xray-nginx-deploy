@@ -4126,15 +4126,10 @@ do_upgrade_menu() {
                 read -rp "按回车继续..." _
                 continue
             fi
-            log_info "待升级: ${pending[*]}"
-            local confirm
-            read -rp "  确认升级以上组件？[y/N]: " confirm
-            if [[ "${confirm,,}" != "y" ]]; then
-                read -rp "按回车继续..." _
-                continue
-            fi
-            # 只起一个后台任务跑 all：all 内部会重新比对版本、按顺序逐个升，
-            # 避免每个组件各起一个任务抢升级锁（只剩一个能拿到锁，其余直接失败）。
+            # 按 7 本身就是确认，不再二次询问；只起一个后台任务跑 all，
+            # all 内部会重新比对版本、按顺序逐个升、已是最新就跳过，
+            # 与自动升级同一逻辑。
+            log_info "开始升级: ${pending[*]}（后台运行）"
             start_upgrade_job all
             read -rp "按回车继续..." _
             continue
