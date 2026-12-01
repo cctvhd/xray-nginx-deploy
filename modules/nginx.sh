@@ -168,6 +168,13 @@ generate_fake_site() {
     local HW_REGION="${HW_REGION:-$(get_state HW_REGION eu)}"
     # 只取前缀：na/xxx 和 na 均视为 na（回退页用）
     local _prefix="${HW_REGION%%/*}"
+    # 防误删：assign_template 未定义时（常见于测试 driver 缺函数），若目标
+    # index.html 已存在，拒绝用通用页覆盖，宁可报错退出。全新安装（目标不
+    # 存在）不受影响，仍走下方通用页回退。
+    if ! declare -F assign_template &>/dev/null && [[ -f "${dir}/index.html" ]]; then
+        log_error "generate_fake_site: assign_template 未定义且 ${dir}/index.html 已存在，拒绝覆盖（请在 install.sh 流程内调用，或先定义 assign_template）"
+        return 1
+    fi
     local _tpl
     _tpl="$(assign_template "$domain" "$protocol")"
     if [[ -n "$_tpl" ]] && fetch_template "$_tpl" "${dir}/index.html"; then
@@ -1544,11 +1551,13 @@ generate_fallback_conf() {
     local _listen_suffix=""
     local _ip_header_var="\$final_real_ip"
     local _proxy_suffix_text="不发送 PROXY header"
+    local _listen_comment="因此 listen 不加 proxy_protocol"
 
     if [ "$FALLBACK_PROXY_PROTOCOL" = "1" ]; then
         _listen_suffix=" proxy_protocol"
         _ip_header_var="\$proxy_protocol_addr"
         _proxy_suffix_text="发送 PROXY header"
+        _listen_comment="因此 listen 加 proxy_protocol"
     fi
 
     log_step "生成 fallback 配置..."
@@ -1566,7 +1575,7 @@ generate_fallback_conf() {
 # Reality Fallback 入口
 # P1修复：xhttp path 与 xray 保持一致（均使用 XHTTP_PATH 变量）
 # 注意：Xray Reality fallback xver=${FALLBACK_PROXY_PROTOCOL}，${_proxy_suffix_text}，
-# 因此 listen 加 proxy_protocol
+# ${_listen_comment}
 # ============================================================
 server {
 listen 127.0.0.1:8350${_listen_suffix};
@@ -1857,6 +1866,10 @@ generate_servers_conf() {
         access_log off;
         limit_req  zone=websocket burst=100 nodelay;
         limit_conn conn_limit 500;
+        # 防 CrowdSec 误封：限流拒绝默认写 error.log（error 级），CrowdSec 会按 remote_addr（CDN 下是 CF 节点 IP）封 24h；
+        # 降为 notice 后限流照常生效，只是不再写 error.log（同 DoH 的做法）
+        limit_req_log_level  notice;
+        limit_conn_log_level notice;
 
         grpc_pass             grpc://vless_grpc_backend;
         grpc_set_header       Host \$host;
@@ -1871,7 +1884,7 @@ generate_servers_conf() {
         grpc_read_timeout     ${LATENCY_GRPC_TIMEOUT}s;
         grpc_socket_keepalive on;
         grpc_next_upstream    off;
-        # CF 免费版硬限制约 100s，中延迟默认 120s，高延迟用 300s
+        # CF 免费版硬限制约 100s，中延迟默认 120s，高延迟用 3600s
         grpc_buffer_size      128k;
         keepalive_timeout     ${LATENCY_GRPC_TIMEOUT}s;
 
@@ -1921,6 +1934,10 @@ server {
         access_log off;
         limit_req  zone=websocket burst=100 nodelay;
         limit_conn conn_limit 500;
+        # 防 CrowdSec 误封：限流拒绝默认写 error.log（error 级），CrowdSec 会按 remote_addr（CDN 下是 CF 节点 IP）封 24h；
+        # 降为 notice 后限流照常生效，只是不再写 error.log（同 DoH 的做法）
+        limit_req_log_level  notice;
+        limit_conn_log_level notice;
 
         proxy_pass              http://vless_xhttp_backend;
         proxy_http_version      1.1;
@@ -2132,6 +2149,10 @@ server {
         access_log off;
         limit_req  zone=websocket burst=100 nodelay;
         limit_conn conn_limit 500;
+        # 防 CrowdSec 误封：限流拒绝默认写 error.log（error 级），CrowdSec 会按 remote_addr（CDN 下是 CF 节点 IP）封 24h；
+        # 降为 notice 后限流照常生效，只是不再写 error.log（同 DoH 的做法）
+        limit_req_log_level  notice;
+        limit_conn_log_level notice;
 
         grpc_pass             grpc://vless_grpc_backend;
         grpc_set_header       Host \$host;
@@ -2146,7 +2167,7 @@ server {
         grpc_read_timeout     ${LATENCY_GRPC_TIMEOUT}s;
         grpc_socket_keepalive on;
         grpc_next_upstream    off;
-        # CF 免费版硬限制约 100s，中延迟默认 120s，高延迟用 300s
+        # CF 免费版硬限制约 100s，中延迟默认 120s，高延迟用 3600s
         grpc_buffer_size      128k;
         keepalive_timeout     ${LATENCY_GRPC_TIMEOUT}s;
 
