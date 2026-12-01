@@ -495,18 +495,24 @@ configure_hysteria2() {
 
     # ── 8. 伪装（自动跟随 nginx 站点，不设选项）──────────────
     # nginx 永远占着 TCP 443，Hy2 的伪装只能走 UDP；TCP 和 UDP 的内容
-    # 没理由不一样，所以不设选项，直接用 file，模板与 nginx 站点相同，
-    # 两边返回同一个页面。
+    # 没理由不一样，所以不设选项。伪装直接读 nginx 的 webroot，只留
+    # 一份文件，两边返回同一个页面，不用同步。
     local masquerade_type masquerade_file masquerade_tcp
     masquerade_type="file"
-    masquerade_file="/etc/hysteria/masquerade"
+    masquerade_file="/var/www/${HY2_DOMAIN}"
     mkdir -p "${masquerade_file}"
-    # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
-    _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
-    if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
-        log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file}，与 nginx 站点一致)"
+    # webroot 还没有内容时（nginx 还没生成本站），按模板分配拉一份进去；
+    # 之后 nginx 和 Hy2 都读这同一份。
+    if [[ ! -s "${masquerade_file}/index.html" ]]; then
+        # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
+        _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
+        if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
+            log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file}，与 nginx 站点共用同一份)"
+        else
+            log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
+        fi
     else
-        log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
+        log_info "伪装: file / ${masquerade_file} (直接用 nginx 站点的 webroot)"
     fi
     save_state "HYSTERIA2_MASQUERADE" "${masquerade_type}"
 
