@@ -704,6 +704,35 @@ get_effective_memory_mb() {
 }
 
 # ── 生成 nginx.conf ──────────────────────────────────────────
+# 检测本机 caddy-naive 是否支持 Caddyfile 的 listener_wrappers 全局项。
+# v2.11.7 的构建不认它（adapt 实测报错），nginx 发 PROXY 头反而会打断 Naive；
+# v2.11.8+ 的构建支持，保留 PROXY 头才能拿到真实 IP。
+# 判据（按可靠性排序）：
+#   1. Caddyfile 已含 listener_wrappers 且服务在跑 → 一定支持（正在用）。
+#   2. 否则看二进制版本 >= 2.11.8 → 支持。
+#   3. 否则不支持（保守默认，保持现有行为）。
+_caddy_supports_listener_wrappers() {
+    # 只认非注释行（行首可缩进，后跟 listener_wrappers）；注释里的不算。
+    if [[ -f /etc/caddy-naive/Caddyfile ]] && grep -qE '^[[:space:]]*listener_wrappers' /etc/caddy-naive/Caddyfile 2>/dev/null; then
+        if systemctl is-active --quiet caddy-naive 2>/dev/null; then
+            return 0
+        fi
+    fi
+    local bin="/usr/local/bin/caddy-naive"
+    [[ -x "$bin" ]] || return 1
+    local ver
+    ver=$("$bin" version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+    [[ -n "$ver" ]] || return 1
+    ver="${ver#v}"
+    local major minor patch
+    IFS='.' read -r major minor patch <<< "$ver"
+    if [[ ${major:-0} -gt 2 ]] || { [[ ${major:-0} -eq 2 ]] && [[ ${minor:-0} -gt 11 ]]; } \
+        || { [[ ${major:-0} -eq 2 ]] && [[ ${minor:-0} -eq 11 ]] && [[ ${patch:-0} -ge 8 ]]; }; then
+        return 0
+    fi
+    return 1
+}
+
 generate_nginx_conf() {
     log_step "生成 nginx.conf..."
 
@@ -726,6 +755,17 @@ generate_nginx_conf() {
 
     # 代理转发会同时占用客户端和上游连接，按 worker_connections 动态留余量。
     local worker_rlimit_nofile=$(( NGINX_WORKER_CONNECTIONS * 2 + 8192 ))
+
+    # Naive 8370 是否向 Caddy 发 PROXY 头：取决于本机 caddy-naive 是否支持
+    # listener_wrappers（v2.11.7 不认，v2.11.8+ 支持）。不支持时发了反而打断 Naive。
+    local _naive_proxy_lines=""
+    if _caddy_supports_listener_wrappers; then
+        _naive_proxy_lines="        set_real_ip_from      127.0.0.1;
+        proxy_protocol        on;"
+        log_info "caddy-naive 支持 listener_wrappers，8370 保留 proxy_protocol（real-IP 生效）"
+    else
+        log_info "caddy-naive 不支持 listener_wrappers，8370 不发 proxy_protocol（real-IP 不可用）"
+    fi
 
     if [[ -f /etc/nginx/nginx.conf ]]; then
         rm -f /etc/nginx/nginx.conf.bak.*
@@ -885,12 +925,11 @@ $(generate_sni_map)
     }
 
     # -- 中间层: 消费 proxy_protocol 后转发给 caddy-naive -------
-    # 注意：不要在这里加 proxy_protocol on / set_real_ip_from ——
-    # 本机 caddy-naive v2.11.7 不认 Caddyfile 的 listener_wrappers 全局项
-    # （adapt 实测报错），Caddy 吃不到 PROXY 头，nginx 发了反而会打断 Naive。
-    # 要打通这条链需先换支持 listener_wrappers 的 Caddy 构建或改用 JSON 配置。
+    # PROXY 头是否发给 Caddy，取决于本机 caddy-naive 是否支持 listener_wrappers
+    #（v2.11.7 不认，v2.11.8+ 支持；见 _caddy_supports_listener_wrappers）。
     server {
         listen 127.0.0.1:8370 proxy_protocol;
+${_naive_proxy_lines}
         proxy_pass            127.0.0.1:8340;
         proxy_connect_timeout 10s;
         proxy_timeout         7200s;
