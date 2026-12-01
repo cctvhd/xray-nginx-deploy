@@ -499,7 +499,18 @@ HOOK
         return 1
     fi
 
+    # validate 是以 root 运行的，会以 root:root 600 创建 access.log；
+    # 服务以 caddy-naive 用户运行，写不进去会启动失败。启动前把属主改回来。
+    if [[ -f /var/log/caddy-naive/access.log ]]; then
+        chown caddy-naive:caddy-naive /var/log/caddy-naive/access.log
+    fi
+
     # ── 11. 启动服务 ─────────────────────────────────────────
+    # 旧版 service 残留 ExecReload（新版模板已去掉）；重配时顺手清理。
+    if grep -q "^ExecReload=" /etc/systemd/system/caddy-naive.service 2>/dev/null; then
+        sed -i "/^ExecReload=/d" /etc/systemd/system/caddy-naive.service
+        log_info "已清理 service 残留 ExecReload"
+    fi
     systemctl daemon-reload
     systemctl enable caddy-naive.service
     systemctl restart caddy-naive.service
