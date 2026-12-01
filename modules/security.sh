@@ -636,11 +636,41 @@ run_security_ssh() {
         *) root_login="prohibit-password" ;;
     esac
 
-    # 转发默认全部关闭（代理 VPS 不需要），不再逐项提问
-    allow_forward="no"
-    gateway_ports="no"
-    permit_tunnel="no"
-    log_info "SSH 转发已默认关闭（TCP/Agent 转发、远程转发绑定、tun 隧道）"
+    echo ""
+    echo "SSH 转发设置:"
+    echo "  1. 全部关闭（推荐，代理 VPS 不需要转发）"
+    echo "  2. 逐项设置"
+    read -rp "输入序号 [1-2，默认 1]: " forward_mode
+    case "${forward_mode:-1}" in
+        2)
+            read -rp "是否允许 TCP/Agent 转发？[y/N/keep]: " forward_choice
+            case "${forward_choice,,}" in
+                y) allow_forward="yes" ;;
+                keep|k) allow_forward="${current_allow_forward:-yes}" ;;
+                *) allow_forward="no" ;;
+            esac
+
+            read -rp "是否允许远程转发绑定非 loopback？[y/N/keep]: " gateway_choice
+            case "${gateway_choice,,}" in
+                y) gateway_ports="yes" ;;
+                keep|k) gateway_ports="${current_gateway_ports:-no}" ;;
+                *) gateway_ports="no" ;;
+            esac
+
+            read -rp "是否允许 SSH tun 隧道？[y/N/keep]: " tunnel_choice
+            case "${tunnel_choice,,}" in
+                y) permit_tunnel="yes" ;;
+                keep|k) permit_tunnel="${current_permit_tunnel:-no}" ;;
+                *) permit_tunnel="no" ;;
+            esac
+            ;;
+        *)
+            allow_forward="no"
+            gateway_ports="no"
+            permit_tunnel="no"
+            log_info "SSH 转发已全部关闭"
+            ;;
+    esac
 
     read -rp "ClientAliveInterval 秒数 [默认: ${current_alive_interval:-60}]: " alive_interval
     alive_interval="${alive_interval:-${current_alive_interval:-60}}"
