@@ -102,9 +102,6 @@ _hy2_read_int() {
     _hy2_int_val="$_default"
 }
 
-# 选择伪装代理目标：按 HW_REGION 列出 4 个候选 + 自定义；结果放在 _hy2_proxy_url。
-# 候选站均已核实：VPS 上返回 200 且为真实 HTML，大陆不在 GFW 硬墙名单。
-
 # 按 state 写 hysteria-server 的资源限制 drop-in（CPUQuota + MemoryMax），
 # 0 = 不限制该项；两项都为 0 时删掉 drop-in。state 用 get_state 读，
 # 这样手动改过的限制不会被以后的“配置 Hysteria2”盖回默认值。
