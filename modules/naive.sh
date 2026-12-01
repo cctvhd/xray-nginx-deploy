@@ -60,6 +60,103 @@ _check_naive_system_deps() {
     fi
 }
 
+# ── NaiveProxy 预编译包（klzgrad/forwardproxy 官方 release）────────
+# klzgrad/forwardproxy 每次发版都带一个预编译的 Caddy+naive 二进制
+# （caddy-forwardproxy-naive.tar.xz，约 12MB，解压后约 52MB），
+# 含 http.handlers.forward_proxy + proxy_protocol，和本地 xcaddy 编译
+# 出来的模块一致。下载即用，不用本地编译 —— 1 核机器编译一次要
+# 十几分钟还占满 CPU，能下预编译就别编译。
+# 注意：预编译包的发版节奏比 Caddy 官方慢（当前最新只有 v2.11.7-naive2，
+# 而 Caddy 已到 2.11.9），所以它只在“比已装版本新”时才用；滞后时
+# 回落到本地编译。
+naive_prebuilt_latest() {
+    # 输出: "<tag>|<caddy版本>|<下载URL>"，失败输出空。
+    local api tag ver url
+    api=$(curl -fsSL --max-time 5 \
+        "https://api.github.com/repos/klzgrad/forwardproxy/releases/latest" 2>/dev/null || true)
+    [[ -z "$api" ]] && return 1
+    tag=$(echo "$api" | grep -oP '"tag_name"\s*:\s*"\K[^"]+' | head -1)
+    [[ -z "$tag" ]] && return 1
+    # tag 形如 v2.11.7-naive2：去掉 v 前缀，取 -naive 之前的部分当 Caddy 版本
+    ver="${tag#v}"
+    ver="${ver%%-*}"
+    [[ -z "$ver" ]] && return 1
+    url=$(echo "$api" | grep -oP '"browser_download_url"\s*:\s*"\K[^"]+caddy-forwardproxy-naive\.tar\.xz' | head -1)
+    [[ -z "$url" ]] && url="https://github.com/klzgrad/forwardproxy/releases/download/${tag}/caddy-forwardproxy-naive.tar.xz"
+    echo "${tag}|${ver}|${url}"
+    return 0
+}
+
+# 尝试用预编译包升级：只有预编译的 Caddy 版本比已装的新才装。
+# 成功返回 0（二进制已装好，可跳过编译）；失败/滞后返回 1。
+naive_try_prebuilt_upgrade() {
+    local info tag pre_ver url cur_ver
+    info=$(naive_prebuilt_latest 2>/dev/null || true)
+    if [[ -z "$info" ]]; then
+        log_info "查不到预编译包最新版本（网络或 API 失败），回落到本地编译"
+        return 1
+    fi
+    tag="${info%%|*}"
+    pre_ver="${info#*|}"; pre_ver="${pre_ver%%|*}"
+    url="${info##*|}"
+    log_info "预编译包最新: ${tag}（Caddy ${pre_ver}）"
+    cur_ver=$(upgrade_command_version naive 2>/dev/null || true)
+    cur_ver="${cur_ver%%-*}"
+    cur_ver="${cur_ver#v}"
+    if [[ -n "$cur_ver" ]]; then
+        # 预编译必须比已装的新才算升级，否则是降级，不装。
+        local newest
+        newest=$(printf "%s\n%s\n" "$pre_ver" "$cur_ver" | sort -V | tail -1)
+        if [[ "$newest" == "$cur_ver" ]]; then
+            log_info "预编译包 Caddy ${pre_ver} 不比已装的 ${cur_ver} 新，跳过预编译"
+            return 1
+        fi
+    fi
+    log_info "下载预编译包 ${tag}..."
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    if ! curl -fsSL --max-time 120 "$url" -o "${tmpdir}/caddy-forwardproxy-naive.tar.xz"; then
+        log_warn "预编译包下载失败，回落到本地编译"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    if ! tar -xJf "${tmpdir}/caddy-forwardproxy-naive.tar.xz" -C "$tmpdir"; then
+        log_warn "预编译包解压失败，回落到本地编译"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    local bin="${tmpdir}/caddy-forwardproxy-naive/caddy"
+    [[ -x "$bin" ]] || bin="${tmpdir}/caddy"
+    if [[ ! -x "$bin" ]]; then
+        log_warn "预编译包里没找到 caddy 二进制，回落到本地编译"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    # 验证：能跑 + 含 forward_proxy 模块
+    if ! "$bin" version >/dev/null 2>&1; then
+        log_warn "预编译包无法运行，回落到本地编译"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    if ! "$bin" list-modules 2>&1 | grep -qiE "forward.?proxy"; then
+        log_warn "预编译包不含 forward_proxy 模块，回落到本地编译"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    # copy-then-rename，避免运行中的 caddy-naive 报 Text file busy
+    if ! cp "$bin" /usr/local/bin/caddy-naive.new; then
+        log_warn "预编译包安装失败（无法复制），回落到本地编译"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    chmod +x /usr/local/bin/caddy-naive.new
+    mv -f /usr/local/bin/caddy-naive.new /usr/local/bin/caddy-naive
+    rm -rf "$tmpdir"
+    save_state "NAIVE_PREBUILT_TAG" "$tag"
+    log_info "预编译包安装成功: $(caddy-naive version 2>&1 | head -1)"
+    return 0
+}
+
 install_naive() {
     set -x  # DEBUG: 追踪执行
     log_step "安装 NaiveProxy 服务端（xcaddy 编译 Caddy+forwardproxy）..."
@@ -176,8 +273,9 @@ install_naive() {
 
     # setsid 将编译进程从终端会话脱离，防止 SSH 断开或 Ctrl+C 中断编译
     # 同时 trap SIGINT 阻止信号传递给子进程
+    # nice -n 10：1 核机器上编译别占满 CPU，让 nginx/xray 等服务还能跑。
     trap '' INT
-    setsid xcaddy build \
+    setsid nice -n 10 xcaddy build \
             --with "${fp_module}=github.com/klzgrad/forwardproxy@naive" \
             --output "${build_tmpdir}/caddy" 2>&1 | tee "${build_log}" &
     local build_pid=$!

@@ -3575,7 +3575,25 @@ upgrade_compiled_component() {
                 return 0
             fi
             load_module naive
-            install_naive
+            # 先试预编译包：klzgrad 官方 release 自带编译好的二进制，
+            # 能下就不用本地编译（1 核机器编译一次十几分钟还占满 CPU）。
+            if naive_try_prebuilt_upgrade; then
+                log_info "已用预编译包升级 caddy-naive，跳过本地编译"
+            else
+                # 预编译不可用或版本滞后，回落到本地编译。1 核机器先确认，
+                # 免得一个小版本升级就把 CPU 占满十几分钟。默认不编译。
+                if [[ "$(nproc 2>/dev/null || echo 99)" -le 1 ]]; then
+                    log_warn "预编译包不可用或版本滞后，需本地编译 Caddy+forwardproxy"
+                    log_warn "1 核 CPU 编译约需 10-20 分钟且占满 CPU，期间其它服务可能变慢"
+                    read -rp "确认现在编译吗？[y/N]: " _nc
+                    if [[ "${_nc,,}" != "y" ]]; then
+                        log_info "已跳过 NaiveProxy 升级（当前版本保持不变）"
+                        save_state "INST_NAIVE" "1"
+                        return 0
+                    fi
+                fi
+                install_naive
+            fi
             naive_record_forwardproxy_commit
             restart_service_if_configured "caddy-naive.service" \
                 '[[ ! -f /etc/caddy-naive/Caddyfile ]] || /usr/local/bin/caddy-naive validate --config /etc/caddy-naive/Caddyfile >/dev/null 2>&1'
