@@ -2611,19 +2611,6 @@ do_set_hysteria2_limits() {
 }
 
 do_reconf_hysteria2() {
-    echo "重新配置 Hysteria2："
-    echo "  1. 全部重新配置（先清理再生成）"
-    echo "  2. 只更换伪装代理（其它配置不变）"
-    read -rp "输入序号 [1-2，默认 1]: " _rc
-    _rc="${_rc:-1}"
-    if [[ "${_rc}" == "2" ]]; then
-        load_module hysteria2
-        if ! change_hysteria2_proxy; then
-            log_warn "更换伪装代理未完成"
-        fi
-        done_return
-        return
-    fi
     read -rp "将清理 Hysteria2 配置并重新生成，确认继续吗？[y/N]: " c
     [[ "${c,,}" != "y" ]] && return
 

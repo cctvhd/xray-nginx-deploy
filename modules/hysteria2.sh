@@ -104,44 +104,6 @@ _hy2_read_int() {
 
 # 选择伪装代理目标：按 HW_REGION 列出 4 个候选 + 自定义；结果放在 _hy2_proxy_url。
 # 候选站均已核实：VPS 上返回 200 且为真实 HTML，大陆不在 GFW 硬墙名单。
-_hy2_pick_proxy() {
-    local _region _i _choice _url
-    local -a _cands _labels
-    _region="$(get_state "HW_REGION" "eu")"
-    case "${_region}" in
-        na)
-            _cands=("https://news.ycombinator.com/" "https://www.loc.gov/" "https://www.weather.gov/" "https://www.nasa.gov/")
-            _labels=("Hacker News（美国科技论坛）" "美国国会图书馆" "美国国家气象局" "NASA")
-            ;;
-        as)
-            _cands=("https://www.japan.go.jp/" "https://www.visitsingapore.com/" "https://www.jnto.go.jp/" "https://www.openstreetmap.org/")
-            _labels=("日本政府门户" "新加坡旅游局" "日本观光局" "OpenStreetMap（全球地图）")
-            ;;
-        *)
-            _cands=("https://www.lrt.lt/" "https://www.delfi.lt/" "https://www.lsm.lv/" "https://www.err.ee/")
-            _labels=("立陶宛国家电视台" "立陶宛新闻门户" "拉脱维亚公共媒体" "爱沙尼亚公共广播")
-            ;;
-    esac
-    echo "请选择伪装代理目标网站（地区: ${_region}）："
-    for _i in 0 1 2 3; do
-        if (( _i == 0 )); then
-            echo "  $(( _i + 1 )). ${_cands[_i]} (${_labels[_i]}，默认)"
-        else
-            echo "  $(( _i + 1 )). ${_cands[_i]} (${_labels[_i]})"
-        fi
-    done
-    echo "  5. 自定义输入"
-    _read_hysteria2 "输入序号 [1-5，默认 1]: " _choice
-    _choice="${_choice:-1}"
-    if [[ "${_choice}" == "5" ]]; then
-        _read_hysteria2 "自定义伪装代理地址: " _url
-        _hy2_proxy_url="${_url:-${_cands[0]}}"
-    elif [[ "${_choice}" =~ ^[1-4]$ ]]; then
-        _hy2_proxy_url="${_cands[$(( _choice - 1 ))]}"
-    else
-        _hy2_proxy_url="${_cands[0]}"
-    fi
-}
 
 # 按 state 写 hysteria-server 的资源限制 drop-in（CPUQuota + MemoryMax），
 # 0 = 不限制该项；两项都为 0 时删掉 drop-in。state 用 get_state 读，
@@ -534,74 +496,21 @@ configure_hysteria2() {
         save_state "HYSTERIA2_ECH_PUBLIC" ""
     fi
 
-    # ── 8. 伪装类型（参考 hy2.sh: 1479-1543）─────────────────
-    local masquerade_type masquerade_proxy masquerade_xforwarded
-    local masquerade_string masquerade_stuff masquerade_file masquerade_tcp
-    local MASQUERADE_URL  # 保留旧变量兼容
-
-    echo ""
-    echo "请选择伪装类型:"
-    echo "  1. file (默认，静态文件服务器，与 nginx 站点内容一致)"
-    echo "  2. proxy (反代一个网站)"
-    echo "  3. string (返回固定字符串)"
-    _read_hysteria2 "输入序号 [1-3，默认 1]: " masq_num
-    case "${masq_num}" in
-        2)
-            # 注意：nginx 在 TCP 443 上 serving 本域静态站；proxy 会让 UDP 返回
-            # 第三方网站内容，与 TCP 内容不一致，同一个域名两种协议是两个站。
-            log_warn "proxy 伪装：UDP 将返回第三方网站内容，与 nginx 在 TCP 上 serving 的"
-            log_warn "本站内容不一致（同一域名两种协议是两个站），可能被探测发现。"
-            _read_hysteria2 "确认使用 proxy 伪装？[y/N]: " _proxy_confirm
-            if [[ "${_proxy_confirm,,}" != "y" ]]; then
-                log_info "已改用 file 伪装"
-                masquerade_type="file"
-                masquerade_file="/etc/hysteria/masquerade"
-                mkdir -p "${masquerade_file}"
-                # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
-                _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
-                if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
-                    log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file})"
-                else
-                    log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
-                fi
-            else
-                masquerade_type="proxy"
-                _hy2_pick_proxy
-                masquerade_proxy="${_hy2_proxy_url}"
-                echo "是否附加 X-Forwarded-For / Host / Proto 请求头?（会把探测者 IP 透传给目标站，官方默认关闭）"
-                echo "  1. 启用"
-                echo "  2. 关闭 (默认)"
-                _read_hysteria2 "输入序号 [1-2，默认 2]: " xfwd
-                if [[ "${xfwd}" == "1" ]]; then
-                    masquerade_xforwarded="true"
-                else
-                    masquerade_xforwarded="false"
-                fi
-                MASQUERADE_URL="${masquerade_proxy}"
-                log_info "伪装: proxy / ${masquerade_proxy} (xForwarded=${masquerade_xforwarded})"
-            fi
-            ;;
-        3)
-            masquerade_type="string"
-            _read_hysteria2 "伪装字符串 [默认: HelloWorld]: " masquerade_string
-            masquerade_string="${masquerade_string:-HelloWorld}"
-            _read_hysteria2 "HTTP 伪装标头 content-stuff [默认: HelloWorld]: " masquerade_stuff
-            masquerade_stuff="${masquerade_stuff:-HelloWorld}"
-            log_info "伪装: string / ${masquerade_string}"
-            ;;
-        *)
-            masquerade_type="file"
-            masquerade_file="/etc/hysteria/masquerade"
-            mkdir -p "${masquerade_file}"
-            # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
-            _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
-            if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
-                log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file})"
-            else
-                log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
-            fi
-            ;;
-    esac
+    # ── 8. 伪装（自动跟随 nginx 站点，不设选项）──────────────
+    # nginx 永远占着 TCP 443，Hy2 的伪装只能走 UDP；TCP 和 UDP 的内容
+    # 没理由不一样，所以不设选项，直接用 file，模板与 nginx 站点相同，
+    # 两边返回同一个页面。
+    local masquerade_type masquerade_file masquerade_tcp
+    masquerade_type="file"
+    masquerade_file="/etc/hysteria/masquerade"
+    mkdir -p "${masquerade_file}"
+    # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
+    _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
+    if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
+        log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file}，与 nginx 站点一致)"
+    else
+        log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
+    fi
     save_state "HYSTERIA2_MASQUERADE" "${masquerade_type}"
 
     # TCP 共监听（参考 hy2.sh: 1531-1543）
@@ -843,42 +752,13 @@ EOF
     # speedTest（参考 hy2.sh: 1655）
     echo "speedTest: true" >> "$yaml"
 
-    # masquerade（参考 hy2.sh: 1626-1654）
-    case "${masquerade_type}" in
-        "string")
-            cat >> "$yaml" << EOF
-masquerade:
-  type: string
-  string:
-    content: $(_hy2_yaml_quote "${masquerade_string}")
-    headers:
-      content-type: text/plain
-      custom-stuff: $(_hy2_yaml_quote "${masquerade_stuff}")
-    statusCode: 200
-EOF
-            ;;
-        "file")
-            cat >> "$yaml" << EOF
+    # masquerade：永远是 file（与 nginx 站点同一个模板，TCP/UDP 内容一致）
+    cat >> "$yaml" << EOF
 masquerade:
   type: file
   file:
     dir: ${masquerade_file}
 EOF
-            ;;
-        *)
-            # proxy
-            cat >> "$yaml" << EOF
-masquerade:
-  type: proxy
-  proxy:
-    url: ${masquerade_proxy:-${MASQUERADE_URL:-https://news.ycombinator.com/}}
-    rewriteHost: true
-EOF
-            if [[ "${masquerade_xforwarded}" != "false" ]]; then
-                echo "    xForwarded: true" >> "$yaml"
-            fi
-            ;;
-    esac
 
     # TCP 共监听（参考 hy2.sh: 1652-1654）
     if [[ "${masquerade_tcp}" == "true" ]]; then
@@ -1174,54 +1054,6 @@ HOOK
 }
 
 # ── 模块入口 ─────────────────────────────────────────────────
-# 只更换伪装代理目标（其它配置不变）：选新 URL，改 masquerade 段，重启服务。
-# proxy URL 不在客户端链接里，所以不用重生成订阅。
-change_hysteria2_proxy() {
-    local _cfg="/etc/hysteria/config.yaml"
-    if [[ ! -s "${_cfg}" ]] || ! command -v hysteria &>/dev/null; then
-        log_warn "Hysteria2 未安装或配置不存在，请先完成步骤 8/13"
-        return 1
-    fi
-    local _cur_url
-    _cur_url="$(python3 -c "import yaml; c=yaml.safe_load(open('$_cfg')) or {}; m=c.get('masquerade') or {}; print((m.get('proxy') or {}).get('url','') if m.get('type')=='proxy' else '')" 2>/dev/null)"
-    if [[ -n "${_cur_url}" ]]; then
-        log_info "当前伪装代理: ${_cur_url}"
-    else
-        log_info "当前伪装类型不是 proxy，将改为 proxy 并设置目标"
-    fi
-    _hy2_pick_proxy
-    local _new_url="${_hy2_proxy_url}"
-    python3 - "${_cfg}" "${_new_url}" << 'PYEOF'
-import sys, yaml
-path, new_url = sys.argv[1], sys.argv[2]
-with open(path, encoding="utf-8") as f:
-    cfg = yaml.safe_load(f) or {}
-msq = cfg.get("masquerade") or {}
-xfwd = None
-if isinstance(msq.get("proxy"), dict):
-    xfwd = msq["proxy"].get("xForwarded")
-proxy = {"url": new_url, "rewriteHost": True}
-if xfwd is True:
-    proxy["xForwarded"] = True
-cfg["masquerade"] = {"type": "proxy", "proxy": proxy}
-with open(path, "w", encoding="utf-8") as f:
-    yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True, default_flow_style=False)
-PYEOF
-    if [[ "$?" -ne 0 ]]; then
-        log_error "更新配置失败"
-        return 1
-    fi
-    save_state "HYSTERIA2_MASQ_PROXY" "${_new_url}"
-    log_info "伪装代理已改为: ${_new_url}"
-    systemctl restart hysteria-server.service
-    sleep 2
-    if systemctl is-active --quiet hysteria-server.service; then
-        log_info "Hysteria2 服务已重启，伪装代理生效"
-    else
-        log_error "Hysteria2 服务启动失败，请检查配置"
-        return 1
-    fi
-}
 
 run_hysteria2() {
     log_step "========== Hysteria2 安装 =========="
