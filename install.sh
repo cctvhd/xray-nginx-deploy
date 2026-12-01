@@ -685,17 +685,16 @@ _preflight_check_internal_ports() {
         [8325]="xray vless-xhttp-reality"
         [8350]="nginx fallback"
         [8360]="nginx middle->anytls"
-        [8370]="nginx middle->naive"
         [8380]="nginx xhttp ssl"
         [8390]="nginx grpc ssl"
         [8400]="nginx SNI trap"
         [8410]="nginx DoH 入口"
         [15353]="mosdns-x DoH 后端"
     )
-    if (( ${#_internal_ports[@]} != 14 )); then
+    if (( ${#_internal_ports[@]} != 13 )); then
         _preflight_fail \
             "Check 4a: 内部端口表数量异常" \
-            "期望 14 个端口，实际 ${#_internal_ports[@]} 个 —— 可能某两个常量被改成同值" \
+            "期望 13 个端口，实际 ${#_internal_ports[@]} 个 —— 可能某两个常量被改成同值" \
             "nginx upstream / proxy_pass 会指向错误后端，整个栈不可用" \
             "检查 modules/{nginx,xray,singbox,naive,mosdns}.sh 中的端口常量"
     fi
