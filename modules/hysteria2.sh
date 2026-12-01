@@ -541,12 +541,47 @@ configure_hysteria2() {
 
     echo ""
     echo "请选择伪装类型:"
-    echo "  1. proxy (默认，反代一个网站)"
-    echo "  2. string (返回固定字符串)"
-    echo "  3. file (静态文件服务器)"
+    echo "  1. file (默认，静态文件服务器，与 nginx 站点内容一致)"
+    echo "  2. proxy (反代一个网站)"
+    echo "  3. string (返回固定字符串)"
     _read_hysteria2 "输入序号 [1-3，默认 1]: " masq_num
     case "${masq_num}" in
         2)
+            # 注意：nginx 在 TCP 443 上 serving 本域静态站；proxy 会让 UDP 返回
+            # 第三方网站内容，与 TCP 内容不一致，同一个域名两种协议是两个站。
+            log_warn "proxy 伪装：UDP 将返回第三方网站内容，与 nginx 在 TCP 上 serving 的"
+            log_warn "本站内容不一致（同一域名两种协议是两个站），可能被探测发现。"
+            _read_hysteria2 "确认使用 proxy 伪装？[y/N]: " _proxy_confirm
+            if [[ "${_proxy_confirm,,}" != "y" ]]; then
+                log_info "已改用 file 伪装"
+                masquerade_type="file"
+                masquerade_file="/etc/hysteria/masquerade"
+                mkdir -p "${masquerade_file}"
+                # 模板自动分配：(域名, 协议) 在 state 登记，永不与其它域共用
+                _hy2_tpl_file="$(assign_template "${HY2_DOMAIN}" "hysteria2")"
+                if fetch_template "${_hy2_tpl_file}" "${masquerade_file}/index.html"; then
+                    log_info "伪装: file / ${masquerade_file} (模板: ${_hy2_tpl_file})"
+                else
+                    log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
+                fi
+            else
+                masquerade_type="proxy"
+                _hy2_pick_proxy
+                masquerade_proxy="${_hy2_proxy_url}"
+                echo "是否附加 X-Forwarded-For / Host / Proto 请求头?（会把探测者 IP 透传给目标站，官方默认关闭）"
+                echo "  1. 启用"
+                echo "  2. 关闭 (默认)"
+                _read_hysteria2 "输入序号 [1-2，默认 2]: " xfwd
+                if [[ "${xfwd}" == "1" ]]; then
+                    masquerade_xforwarded="true"
+                else
+                    masquerade_xforwarded="false"
+                fi
+                MASQUERADE_URL="${masquerade_proxy}"
+                log_info "伪装: proxy / ${masquerade_proxy} (xForwarded=${masquerade_xforwarded})"
+            fi
+            ;;
+        3)
             masquerade_type="string"
             _read_hysteria2 "伪装字符串 [默认: HelloWorld]: " masquerade_string
             masquerade_string="${masquerade_string:-HelloWorld}"
@@ -554,7 +589,7 @@ configure_hysteria2() {
             masquerade_stuff="${masquerade_stuff:-HelloWorld}"
             log_info "伪装: string / ${masquerade_string}"
             ;;
-        3)
+        *)
             masquerade_type="file"
             masquerade_file="/etc/hysteria/masquerade"
             mkdir -p "${masquerade_file}"
@@ -566,23 +601,8 @@ configure_hysteria2() {
                 log_warn "伪装: file / ${masquerade_file} (模板拉取失败，目录为空，伪装将返回 404)"
             fi
             ;;
-        *)
-            masquerade_type="proxy"
-            _hy2_pick_proxy
-            masquerade_proxy="${_hy2_proxy_url}"
-            echo "是否附加 X-Forwarded-For / Host / Proto 请求头?（会把探测者 IP 透传给目标站，官方默认关闭）"
-            echo "  1. 启用"
-            echo "  2. 关闭 (默认)"
-            _read_hysteria2 "输入序号 [1-2，默认 2]: " xfwd
-            if [[ "${xfwd}" == "1" ]]; then
-                masquerade_xforwarded="true"
-            else
-                masquerade_xforwarded="false"
-            fi
-            MASQUERADE_URL="${masquerade_proxy}"
-            log_info "伪装: proxy / ${masquerade_proxy} (xForwarded=${masquerade_xforwarded})"
-            ;;
     esac
+    save_state "HYSTERIA2_MASQUERADE" "${masquerade_type}"
 
     # TCP 共监听（参考 hy2.sh: 1531-1543）
     # Hysteria2 是 UDP 协议；若 nginx 已占用 TCP 端口则无法共绑，自动跳过
