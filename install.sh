@@ -2602,6 +2602,15 @@ do_conf_hysteria2() {
     done_return
 }
 
+do_set_hysteria2_limits() {
+    if [[ "$(get_step INST_HYSTERIA2)" != "1" ]] && ! command -v hysteria &>/dev/null; then
+        log_warn "请先完成步骤 8（安装 Hysteria2）"
+        return
+    fi
+    load_module hysteria2
+    set_hysteria2_limits
+}
+
 do_reconf_hysteria2() {
     echo "重新配置 Hysteria2："
     echo "  1. 全部重新配置（先清理再生成）"
@@ -4444,6 +4453,7 @@ main_menu_loop() {
         echo " x. 重新配置 Xray（先清理再生成）"
         echo " g. 重新配置 Sing-Box（先清理再生成）"
         echo " h. 重新配置 Hysteria2（先清理再生成）"
+        echo " o. 设置 Hysteria2 资源限制（CPU/内存）"
         echo " i. 重新配置 NaiveProxy（先清理再生成）"
         echo ""
         echo "  === 其他 ==="
@@ -4492,6 +4502,7 @@ main_menu_loop() {
           x|X) run_menu_action "重新配置 Xray"       do_reconf_xray ;;
           g|G) run_menu_action "重新配置 Sing-Box"   do_reconf_singbox ;;
           h|H) run_menu_action "重新配置 Hysteria2"  do_reconf_hysteria2 ;;
+          o|O) run_menu_action "设置 Hysteria2 资源限制" do_set_hysteria2_limits ;;
           i|I) run_menu_action "重新配置 NaiveProxy" do_reconf_naive ;;
             a|A) run_menu_action "生成客户端链接"   do_client ;;
             k|K) run_menu_action "重置所有节点凭据并生成新订阅" do_reset_client_credentials ;;
