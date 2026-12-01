@@ -231,6 +231,11 @@ _security_comment_conflicting_dropins() {
                 next
             }
             in_match { print; next }
+            /^[[:space:]]*[Ii]nclude[[:space:]]+\/etc\/crypto-policies\// {
+                print "# disabled by xray-nginx-deploy security module: " $0
+                changed = 1
+                next
+            }
             {
                 key = tolower($1)
                 if (managed[key]) {
@@ -346,8 +351,6 @@ _security_verify_effective_config() {
     _security_require_effective_value "$effective" "maxstartups" "3:30:10" || return 1
     _security_require_effective_value "$effective" "strictmodes" "yes" || return 1
     [[ "$crypto_mode" == "modern" ]] || return 0
-    # When system crypto-policy manages algorithms, skip exact match — policy enforces security
-    [[ "${SECURITY_USE_CRYPTO_POLICY:-0}" == "1" ]] && return 0
     _security_require_effective_value "$effective" "kexalgorithms" "curve25519-sha256,diffie-hellman-group16-sha512" || return 1
     _security_require_effective_value "$effective" "ciphers" "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com" || return 1
     _security_require_effective_value "$effective" "macs" "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com" || return 1
@@ -676,7 +679,7 @@ run_security_ssh() {
         echo "PrintMotd no"
         echo "PrintLastLog yes"
         echo "Banner none"
-        if [[ "$crypto_mode" == "modern" && "${SECURITY_USE_CRYPTO_POLICY:-0}" == "0" ]]; then
+        if [[ "$crypto_mode" == "modern" ]]; then
             echo "KexAlgorithms curve25519-sha256,diffie-hellman-group16-sha512"
             echo "Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com"
             echo "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com"
