@@ -3753,6 +3753,158 @@ RUNNER
     upgrade_job_initial_feedback "$component" "$label" "$log_file" "$status_file" "$pid_file"
 }
 
+# ---------------- 自动升级 ----------------
+# 定时任务每天凌晨 3 点调 --auto-upgrade；这里只做“够间隔才升”的判断，
+# 真正升级走 run_upgrade_component all（先刷新远程版本、按顺序逐个升、
+# 已是最新就跳过）。失败时日志文件保留，状态记为 FAILED。
+AUTO_UPGRADE_CRON_MARKER="xray-deploy-auto-upgrade"
+
+auto_upgrade_cron_cmd() {
+    local script_path
+    script_path="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)"
+    if [[ -n "$script_path" && -f "$script_path" ]]; then
+        echo "bash '$script_path' --auto-upgrade"
+    else
+        echo "bash <(curl -fsSL '${BASE_URL}/install.sh') --auto-upgrade"
+    fi
+}
+
+auto_upgrade_install_cron() {
+    local cmd
+    cmd="$(auto_upgrade_cron_cmd)"
+    (crontab -l 2>/dev/null | grep -v "$AUTO_UPGRADE_CRON_MARKER"; \
+     echo "0 3 * * * ${cmd} >>/var/log/xray-deploy/auto-upgrade-cron.log 2>&1 # ${AUTO_UPGRADE_CRON_MARKER}") | crontab -
+}
+
+auto_upgrade_remove_cron() {
+    (crontab -l 2>/dev/null | grep -v "$AUTO_UPGRADE_CRON_MARKER") | crontab - 2>/dev/null || true
+}
+
+auto_upgrade_run() {
+    local enabled interval last_run now log_file status
+    enabled=$(get_state "AUTO_UPGRADE_ENABLED" "0")
+    if [[ "$enabled" != "1" ]]; then
+        echo "[INFO] 自动升级未开启，退出"
+        return 0
+    fi
+    interval=$(get_state "AUTO_UPGRADE_INTERVAL_DAYS" "20")
+    [[ "$interval" =~ ^[0-9]+$ ]] && [[ "$interval" -ge 1 ]] || interval=20
+    last_run=$(get_state "AUTO_UPGRADE_LAST_RUN" "0")
+    now=$(date +%s)
+    if [[ "$last_run" -gt 0 ]] && [[ $(( now - last_run )) -lt $(( interval * 86400 )) ]]; then
+        echo "[INFO] 自动升级：未到检查时间（间隔 ${interval} 天），跳过"
+        return 0
+    fi
+    mkdir -p /var/log/xray-deploy
+    log_file="/var/log/xray-deploy/auto-upgrade-$(date +%Y%m%d%H%M%S).log"
+    echo "[INFO] 自动升级开始：$(date '+%F %T')，间隔 ${interval} 天，日志: ${log_file}" | tee -a "$log_file"
+    # 拿升级锁；被占用时直接退出（上次运行时间不更新，明天再试）
+    acquire_upgrade_lock >>"$log_file" 2>&1
+    # 子 shell 里跑 all：里面某个组件失败导致 set -e 退出时，
+    # 只结束子 shell，父进程仍能记下 FAILED 状态和日志路径
+    status=0
+    ( run_upgrade_component all ) >>"$log_file" 2>&1 || status=$?
+    save_state "AUTO_UPGRADE_LAST_RUN" "$now"
+    save_state "AUTO_UPGRADE_LAST_LOG" "$log_file"
+    if [[ "$status" -eq 0 ]]; then
+        save_state "AUTO_UPGRADE_LAST_STATUS" "SUCCESS"
+        echo "[INFO] 自动升级完成，日志: ${log_file}" | tee -a "$log_file"
+    else
+        save_state "AUTO_UPGRADE_LAST_STATUS" "FAILED"
+        echo "[ERROR] 自动升级失败（exit=${status}），日志保留在: ${log_file}" | tee -a "$log_file"
+        echo "--- 日志末尾 50 行 ---"
+        tail -n 50 "$log_file"
+    fi
+    return "$status"
+}
+
+manage_auto_upgrade_menu() {
+    while true; do
+        clear
+        echo ""
+        echo -e "${BLUE}================ 自动升级 ================${NC}"
+        local enabled interval last_run last_status last_log
+        enabled=$(get_state "AUTO_UPGRADE_ENABLED" "0")
+        interval=$(get_state "AUTO_UPGRADE_INTERVAL_DAYS" "20")
+        last_run=$(get_state "AUTO_UPGRADE_LAST_RUN" "0")
+        last_status=$(get_state "AUTO_UPGRADE_LAST_STATUS" "无")
+        last_log=$(get_state "AUTO_UPGRADE_LAST_LOG" "无")
+        if [[ "$enabled" == "1" ]]; then
+            echo "  状态: 已开启"
+        else
+            echo "  状态: 未开启"
+        fi
+        echo "  检查间隔: ${interval} 天（每天凌晨 3 点检查，够间隔才升）"
+        if [[ "$last_run" -gt 0 ]]; then
+            echo "  上次运行: $(date -d "@$last_run" '+%F %T' 2>/dev/null || echo "$last_run")"
+        else
+            echo "  上次运行: 从未运行"
+        fi
+        echo "  上次结果: ${last_status}"
+        echo "  上次日志: ${last_log}"
+        echo ""
+        echo "  1. 开启自动升级"
+        echo "  2. 关闭自动升级"
+        echo "  3. 修改检查间隔"
+        echo "  4. 查看最近一次自动升级日志"
+        echo "  q. 返回"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1)
+                local days
+                read -rp "  检查间隔（天，默认 20）: " days
+                [[ -z "$days" ]] && days=20
+                if ! [[ "$days" =~ ^[0-9]+$ ]] || [[ "$days" -lt 1 ]]; then
+                    log_error "间隔必须是大于 0 的天数"
+                    sleep 1
+                    continue
+                fi
+                save_state "AUTO_UPGRADE_ENABLED" "1"
+                save_state "AUTO_UPGRADE_INTERVAL_DAYS" "$days"
+                # 从开启时起算，第一次检查在 N 天后，而不是明天凌晨就升
+                save_state "AUTO_UPGRADE_LAST_RUN" "$(date +%s)"
+                auto_upgrade_install_cron
+                log_info "自动升级已开启：每 ${days} 天检查一次（每天凌晨 3 点）"
+                read -rp "按回车继续..." _
+                ;;
+            2)
+                save_state "AUTO_UPGRADE_ENABLED" "0"
+                auto_upgrade_remove_cron
+                log_info "自动升级已关闭（定时任务已移除）"
+                read -rp "按回车继续..." _
+                ;;
+            3)
+                local days
+                read -rp "  新的检查间隔（天，当前 ${interval}）: " days
+                if ! [[ "$days" =~ ^[0-9]+$ ]] || [[ "$days" -lt 1 ]]; then
+                    log_error "间隔必须是大于 0 的天数"
+                    sleep 1
+                    continue
+                fi
+                save_state "AUTO_UPGRADE_INTERVAL_DAYS" "$days"
+                log_info "检查间隔已改为 ${days} 天"
+                read -rp "按回车继续..." _
+                ;;
+            4)
+                if [[ "$last_log" != "无" && -f "$last_log" ]]; then
+                    less "$last_log" 2>/dev/null || cat "$last_log"
+                else
+                    log_info "还没有自动升级日志"
+                    read -rp "按回车继续..." _
+                fi
+                ;;
+            q|Q) return ;;
+            *)
+                log_error "无效选择"
+                sleep 1
+                ;;
+        esac
+    done
+}
+
 upgrade_job_is_alive() {
     local pid_file="$1"
     [[ -f "$pid_file" ]] || return 1
@@ -3920,6 +4072,7 @@ do_upgrade_menu() {
         echo "  7. 全部升级（仅升级有更新的组件）"
         echo "  l. 查看最近升级状态/日志"
         echo "  t. 实时跟踪最近一次升级（tail -f）"
+        echo "  a. 自动升级设置（每 N 天检查一次）"
         echo "  q. 返回主菜单"
         echo ""
         echo "  升级会在 screen 或 nohup 后台运行，SSH 断开不影响任务。"
@@ -3945,6 +4098,10 @@ do_upgrade_menu() {
             t|T)
                 tail_upgrade_log
                 read -rp "按回车继续..." _
+                continue
+                ;;
+            a|A)
+                manage_auto_upgrade_menu
                 continue
                 ;;
             q|Q) return ;;
@@ -4591,6 +4748,14 @@ main_menu_loop() {
         esac
     done
 }
+
+if [[ "${1:-}" == "--auto-upgrade" ]]; then
+    check_root
+    init_state
+    _clear_module_cache_if_remote
+    auto_upgrade_run
+    exit $?
+fi
 
 if [[ "${1:-}" == "--upgrade-component" ]]; then
     check_root
