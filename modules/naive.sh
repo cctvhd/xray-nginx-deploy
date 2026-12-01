@@ -325,6 +325,18 @@ configure_naive() {
     local NAIVE_PORT="8340"
     log_info "后端监听端口: 127.0.0.1:${NAIVE_PORT}"
 
+    # ── 3b. 端口占用检查（配置时）────────────────────────────
+    # 8340 被别的进程占了，Caddy 必然 bind 失败；提前拦截，别等到重启才报错。
+    # 正在跑的 caddy-naive 自己占着 8340 是正常的（重配时重启会替换它），要排除。
+    local _naive_listener
+    _naive_listener=$(ss -tlnp 2>/dev/null | grep -E ":${NAIVE_PORT}([[:space:]]|$)" | grep -v "caddy-naive" || true)
+    if [[ -n "$_naive_listener" ]]; then
+        log_error "端口 127.0.0.1:${NAIVE_PORT} 已被其他进程占用，NaiveProxy 无法启动："
+        log_error "  ${_naive_listener}"
+        log_error "请先停掉占用该端口的服务，或改掉它的端口，再重配 NaiveProxy"
+        return 1
+    fi
+
     # ── 4. 认证信息 ──────────────────────────────────────────
     local NAIVE_USER
     NAIVE_USER=$(get_state "NAIVE_USER")
