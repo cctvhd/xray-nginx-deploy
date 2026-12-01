@@ -243,6 +243,17 @@ _crowdsec_configure_nginx_acquis_interactive() {
 
     target=$(_crowdsec_acquis_target)
     _crowdsec_write_nginx_acquis "$target" "${logs[@]}"
+
+    # 移除 CrowdSec 自带的默认 nginx 采集配置（setup.nginx.yaml），避免与
+    # 本模块写入的明确列表重复采集（两者都覆盖 /var/log/nginx/*.log，
+    # 明确列表还多含 /var/log/nginx-doh/doh.log）
+    local default_nginx="/etc/crowdsec/acquis.d/setup.nginx.yaml"
+    if [[ "$target" == "/etc/crowdsec/acquis.d/xray-nginx-deploy-nginx.yaml" && -f "$default_nginx" ]]; then
+        local backup="${default_nginx}.bak.$(date +%Y%m%d%H%M%S)"
+        cp -f "$default_nginx" "$backup"
+        rm -f "$default_nginx"
+        log_info "已移除冗余的默认 nginx 采集配置 setup.nginx.yaml（备份 → ${backup}）"
+    fi
 }
 
 _crowdsec_enroll_console_interactive() {
