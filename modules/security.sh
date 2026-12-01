@@ -500,6 +500,58 @@ _security_key_replace() {
     log_info "authorized_keys 已替换 → ${key_file}"
 }
 
+_security_key_delete() {
+    local key_file="$1"
+    local count=0 line
+    while IFS= read -r line; do
+        [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+        (( count++ ))
+    done < "$key_file"
+    if (( count == 0 )); then
+        log_info "（无授权公钥可删）"
+        return 0
+    fi
+    local sel
+    read -rp "输入要删除的公钥序号 [1-${count}，q 取消]: " sel
+    if [[ "${sel,,}" == "q" || -z "$sel" ]]; then
+        log_info "已取消"
+        return 0
+    fi
+    if ! [[ "$sel" =~ ^[0-9]+$ ]] || (( sel < 1 || sel > count )); then
+        log_error "序号无效: ${sel}"
+        return 1
+    fi
+    local lineno=0 idx=0 target_lineno=0 target_content=""
+    while IFS= read -r line; do
+        (( lineno++ ))
+        [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+        (( idx++ ))
+        if (( idx == sel )); then
+            target_lineno=$lineno
+            target_content="$line"
+            break
+        fi
+    done < "$key_file"
+    local ktype kcomment
+    ktype=$(awk '{print $1}' <<< "$target_content")
+    kcomment=$(awk 'NF>=3{for(j=3;j<=NF;j++) printf "%s%s",$j,(j<NF?" ":""); print ""}' <<< "$target_content")
+    if (( count == 1 )); then
+        log_warn "这是最后一个授权公钥，删除后将无法用密钥登录，请确认有其他登录方式"
+    fi
+    log_warn "将删除: ${ktype} ${kcomment:-（无注释）}"
+    local confirm
+    read -rp "确认删除？[y/N]: " confirm
+    if [[ "${confirm,,}" != "y" ]]; then
+        log_info "已取消"
+        return 0
+    fi
+    local backup="${key_file}.bak.$(date +%Y%m%d%H%M%S)"
+    cp -f "$key_file" "$backup"
+    log_info "已备份原文件 → ${backup}"
+    sed -i "${target_lineno}d" "$key_file"
+    log_info "已删除第 ${sel} 个公钥 → ${key_file}"
+}
+
 _security_add_authorized_key_interactive() {
     local key key_file
     key_file=$(_security_primary_authorized_key_file)
@@ -581,26 +633,11 @@ run_security_ssh() {
         *) root_login="prohibit-password" ;;
     esac
 
-    read -rp "是否允许 TCP/Agent 转发？[y/N/keep]: " forward_choice
-    case "${forward_choice,,}" in
-        y) allow_forward="yes" ;;
-        keep|k) allow_forward="${current_allow_forward:-yes}" ;;
-        *) allow_forward="no" ;;
-    esac
-
-    read -rp "是否允许远程转发绑定非 loopback？[y/N/keep]: " gateway_choice
-    case "${gateway_choice,,}" in
-        y) gateway_ports="yes" ;;
-        keep|k) gateway_ports="${current_gateway_ports:-no}" ;;
-        *) gateway_ports="no" ;;
-    esac
-
-    read -rp "是否允许 SSH tun 隧道？[y/N/keep]: " tunnel_choice
-    case "${tunnel_choice,,}" in
-        y) permit_tunnel="yes" ;;
-        keep|k) permit_tunnel="${current_permit_tunnel:-no}" ;;
-        *) permit_tunnel="no" ;;
-    esac
+    # 转发默认全部关闭（代理 VPS 不需要），不再逐项提问
+    allow_forward="no"
+    gateway_ports="no"
+    permit_tunnel="no"
+    log_info "SSH 转发已默认关闭（TCP/Agent 转发、远程转发绑定、tun 隧道）"
 
     read -rp "ClientAliveInterval 秒数 [默认: ${current_alive_interval:-60}]: " alive_interval
     alive_interval="${alive_interval:-${current_alive_interval:-60}}"
@@ -778,9 +815,10 @@ run_security_keys() {
     echo ""
     echo "操作:"
     echo "  a. 追加公钥（自动去重）"
+    echo "  d. 删除公钥（按序号删除，自动备份）"
     echo "  r. 替换（备份原文件后重写）"
     echo "  q. 返回"
-    read -rp "请选择 [a/r/q]: " key_action
+    read -rp "请选择 [a/d/r/q]: " key_action
     echo ""
 
     case "${key_action,,}" in
@@ -796,6 +834,12 @@ run_security_keys() {
             else
                 _security_key_replace "$key_file" "$new_key" "$target_user"
             fi
+            echo ""
+            log_info "操作后 authorized_keys:"
+            _security_key_list "$key_file"
+            ;;
+        d)
+            _security_key_delete "$key_file"
             echo ""
             log_info "操作后 authorized_keys:"
             _security_key_list "$key_file"
