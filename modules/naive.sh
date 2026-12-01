@@ -90,6 +90,11 @@ naive_prebuilt_latest() {
 # 尝试用预编译包升级：只有预编译的 Caddy 版本比已装的新才装。
 # 成功返回 0（二进制已装好，可跳过编译）；失败/滞后返回 1。
 naive_try_prebuilt_upgrade() {
+    # 预编译包只有 linux/amd64（klzgrad release 单一资产），arm64 别下错。
+    if [[ "$(uname -m)" != "x86_64" ]]; then
+        log_info "预编译包仅提供 amd64，当前架构 $(uname -m) 不适用，回落到本地编译"
+        return 1
+    fi
     local info tag pre_ver url cur_ver
     info=$(naive_prebuilt_latest 2>/dev/null || true)
     if [[ -z "$info" ]]; then
@@ -143,6 +148,18 @@ naive_try_prebuilt_upgrade() {
         rm -rf "$tmpdir"
         return 1
     fi
+    # 先用新二进制校验现有 Caddyfile，通不过就不换，避免把能跑的换坏。
+    if [[ -f /etc/caddy-naive/Caddyfile ]]; then
+        if ! "$bin" validate --config /etc/caddy-naive/Caddyfile >/dev/null 2>&1; then
+            log_warn "预编译包校验 Caddyfile 未通过，回落到本地编译"
+            rm -rf "$tmpdir"
+            return 1
+        fi
+    fi
+    # 保留旧二进制，重启失败还能手动回滚。
+    if [[ -x /usr/local/bin/caddy-naive ]]; then
+        cp -f /usr/local/bin/caddy-naive /usr/local/bin/caddy-naive.old
+    fi
     # copy-then-rename，避免运行中的 caddy-naive 报 Text file busy
     if ! cp "$bin" /usr/local/bin/caddy-naive.new; then
         log_warn "预编译包安装失败（无法复制），回落到本地编译"
@@ -153,7 +170,7 @@ naive_try_prebuilt_upgrade() {
     mv -f /usr/local/bin/caddy-naive.new /usr/local/bin/caddy-naive
     rm -rf "$tmpdir"
     save_state "NAIVE_PREBUILT_TAG" "$tag"
-    log_info "预编译包安装成功: $(caddy-naive version 2>&1 | head -1)"
+    log_info "预编译包安装成功: $(caddy-naive version 2>&1 | head -1)（旧版在 /usr/local/bin/caddy-naive.old）"
     return 0
 }
 

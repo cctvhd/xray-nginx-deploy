@@ -2315,7 +2315,6 @@ do_inst_naive() {
     fi
 
     install_naive
-    naive_record_forwardproxy_commit
     save_state "INST_NAIVE" "1"
 
     log_info "NaiveProxy 安装完成"
@@ -3338,7 +3337,11 @@ upgrade_remote_version() {
             ;;
         xray)      upgrade_github_latest XTLS/Xray-core ;;
         hysteria2) upgrade_github_latest apernet/hysteria ;;
-        naive)     upgrade_github_latest caddyserver/caddy ;;
+        naive)     # “最新”认 klzgrad 预编译 release：有新版就一定有对应的
+                   # 预编译包，不用本地编译。Caddy 官方版总比预编译先发，
+                   # 拿它当标准会导致每次 Caddy 一发版就判定“需升级”，
+                   # 预编译又滞后，只能去编译。
+                   naive_base_version "$(upgrade_github_latest klzgrad/forwardproxy)" ;;
         mosdns)    upgrade_github_latest pmkol/mosdns-x ;;
     esac
 }
@@ -3347,12 +3350,12 @@ upgrade_collect_remote_versions() {
     local tmp_dir comp pids=()
     tmp_dir=$(mktemp -d)
     declare -gA UPGRADE_REMOTE_VERSIONS=()
-    for comp in nginx xray singbox hysteria2 naive; do
+    for comp in nginx xray singbox hysteria2 naive mosdns; do
         ( upgrade_remote_version "$comp" > "${tmp_dir}/${comp}" ) &
         pids+=("$!")
     done
     for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
-    for comp in nginx xray singbox hysteria2 naive; do
+    for comp in nginx xray singbox hysteria2 naive mosdns; do
         UPGRADE_REMOTE_VERSIONS[$comp]=$(cat "${tmp_dir}/${comp}" 2>/dev/null || true)
     done
     rm -rf "$tmp_dir"
@@ -3579,22 +3582,19 @@ upgrade_compiled_component() {
             # 能下就不用本地编译（1 核机器编译一次十几分钟还占满 CPU）。
             if naive_try_prebuilt_upgrade; then
                 log_info "已用预编译包升级 caddy-naive，跳过本地编译"
+            elif [[ "$(nproc 2>/dev/null || echo 99)" -le 1 ]]; then
+                # 1 核机器不在后台自动编译：这里跑在 screen/nohup 后台任务里，
+                # read 拿不到输入（screen 里看不见、nohup 下直接失败，set -e
+                # 还会让整个任务 FAILED）。直接跳过，如确需编译请在前台
+                # 用主菜单 9（安装 NaiveProxy）重新安装。
+                log_warn "预编译包不可用，1 核机器不在后台自动编译 Caddy+forwardproxy"
+                log_warn "如确需编译，请在前台运行主菜单 9（安装 NaiveProxy）"
+                log_info "已跳过 NaiveProxy 升级（当前版本保持不变）"
+                save_state "INST_NAIVE" "1"
+                return 0
             else
-                # 预编译不可用或版本滞后，回落到本地编译。1 核机器先确认，
-                # 免得一个小版本升级就把 CPU 占满十几分钟。默认不编译。
-                if [[ "$(nproc 2>/dev/null || echo 99)" -le 1 ]]; then
-                    log_warn "预编译包不可用或版本滞后，需本地编译 Caddy+forwardproxy"
-                    log_warn "1 核 CPU 编译约需 10-20 分钟且占满 CPU，期间其它服务可能变慢"
-                    read -rp "确认现在编译吗？[y/N]: " _nc
-                    if [[ "${_nc,,}" != "y" ]]; then
-                        log_info "已跳过 NaiveProxy 升级（当前版本保持不变）"
-                        save_state "INST_NAIVE" "1"
-                        return 0
-                    fi
-                fi
                 install_naive
             fi
-            naive_record_forwardproxy_commit
             restart_service_if_configured "caddy-naive.service" \
                 '[[ ! -f /etc/caddy-naive/Caddyfile ]] || /usr/local/bin/caddy-naive validate --config /etc/caddy-naive/Caddyfile >/dev/null 2>&1'
             save_state "INST_NAIVE" "1"
@@ -3615,38 +3615,33 @@ mosdns_upgrade_up_to_date() {
     return 0
 }
 
-# ── NaiveProxy(Caddy) 升级辅助：判定是否真的需要重新编译 ──
-# 两个上游：caddyserver/caddy（latest release tag）+ klzgrad/forwardproxy@naive（HEAD commit）
-# 任一变化即返回 1（需升级）；都未变返回 0（跳过）；网络失败时返回 1（保守触发编译）
-naive_upgrade_up_to_date() {
-    local current_caddy latest_caddy current_fp_commit latest_fp_commit
-    current_caddy=$(upgrade_command_version naive 2>/dev/null || true)
-    latest_caddy=$(upgrade_github_latest caddyserver/caddy 2>/dev/null || true)
-    current_fp_commit=$(get_state "FORWARDPROXY_NAIVE_COMMIT" "")
-    latest_fp_commit=$(curl -fsSL --max-time 5 \
-        "https://api.github.com/repos/klzgrad/forwardproxy/commits/naive" 2>/dev/null \
-        | grep -oP '"sha"\s*:\s*"\K[^"]+' | head -1 || true)
-
-    local cur_fp_short="${current_fp_commit:0:12}" lat_fp_short="${latest_fp_commit:0:12}"
-    log_info "Caddy: 当前=${current_caddy:-未知} 最新=${latest_caddy:-未知}"
-    log_info "forwardproxy@naive: 当前=${cur_fp_short:-未知} 最新=${lat_fp_short:-未知}"
-
-    [[ -z "$current_caddy" || -z "$latest_caddy" || -z "$latest_fp_commit" ]] && return 1
-    [[ "$current_caddy" != "$latest_caddy" ]] && return 1
-    [[ "$current_fp_commit" != "$latest_fp_commit" ]] && return 1
-    return 0
+# 把版本号归一化成 Caddy 基础版本：v2.11.7-naive2、v2.11.8-0.2026…、
+# v2.11.7 都取 2.11.7 / 2.11.8，方便比较。
+naive_base_version() {
+    local v="${1:-}"
+    v="${v#v}"
+    v="${v%%-*}"
+    echo "$v"
 }
 
-# 编译成功后记录 forwardproxy@naive 的 HEAD commit，作为下次比对的基线
-naive_record_forwardproxy_commit() {
-    local sha
-    sha=$(curl -fsSL --max-time 5 \
-        "https://api.github.com/repos/klzgrad/forwardproxy/commits/naive" 2>/dev/null \
-        | grep -oP '"sha"\s*:\s*"\K[^"]+' | head -1 || true)
-    if [[ -n "$sha" ]]; then
-        save_state "FORWARDPROXY_NAIVE_COMMIT" "$sha"
-        log_info "已记录 forwardproxy@naive commit: ${sha:0:12}"
+# ── NaiveProxy(Caddy) 升级辅助：判定是否真的需要升级 ──
+# 标准是 klzgrad 预编译 release（upgrade_remote_version naive）：
+# 只要有新版本，就一定有对应的预编译包。不再看 Caddy 官方版（预编译
+# 总比它晚，拿它当标准等于每次发版都逼着编译），也不看 forwardproxy
+# 提交（README/CI 改动也会触发编译）。查不到版本就跳过（return 0），
+# 绝不因为网络问题去编译。
+naive_upgrade_up_to_date() {
+    local current latest
+    current=$(upgrade_command_version naive 2>/dev/null || true)
+    latest=$(upgrade_remote_version naive 2>/dev/null || true)
+    current=$(naive_base_version "$current")
+    latest=$(naive_base_version "$latest")
+    log_info "caddy-naive: 当前=${current:-未知} 最新预编译=${latest:-未知}"
+    if [[ -z "$current" || -z "$latest" ]]; then
+        log_warn "无法获取版本信息，本次跳过 NaiveProxy 升级"
+        return 0
     fi
+    ver_ge "$current" "$latest"
 }
 
 run_upgrade_component() {
