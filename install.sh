@@ -1081,7 +1081,7 @@ rebuild_protocol_domains() {
 #   xhttp/reality/xhttp-reality → Xray config（无交互从 state 重建）
 #   anytls        → do_conf_singbox
 #   naive         → do_conf_naive
-#   hysteria2     → 重拷 letsencrypt 证书 + 重启（yaml 不变）
+#   hysteria2     → 重拷 letsencrypt 证书 + 伪装目录跟随新域 + 重启
 #   grpc          → 无服务端产物，仅交给下方 nginx+订阅
 #   任一变化      → do_conf_nginx 全量重建（SNI map/servers/伪装 webroot），再 do_client
 # 全程守卫"服务已配置 + state 参数齐 → 无交互重建；缺则打印需手动跑的主菜单键"。
@@ -1230,8 +1230,10 @@ _regen_xray_from_state() {
     return 0
 }
 
-# Hysteria2 证书重拷 + 重启（config.yaml 文本不变，无需交互收集）。
+# Hysteria2 证书重拷 + 伪装目录跟随新域 + 重启（无需交互收集）。
 # 证书源三段式与 configure_hysteria2 一致：域名 live 目录 → 根域 live 目录。
+# 伪装目录是域名相关的（/var/www/<域>），换域必须同步改 config.yaml
+# 的 masquerade.file.dir，否则 Hy2 还 serving 旧域的 webroot，TCP/UDP 不一致。
 _regen_hysteria2_cert() {
     local hd root src_cert src_key
     hd=$(get_state "HYSTERIA2_DOMAIN" "")
@@ -1255,6 +1257,31 @@ _regen_hysteria2_cert() {
     cp "$src_cert" /etc/hysteria/fullchain.pem
     cp "$src_key"  /etc/hysteria/privkey.pem
     chown hysteria:hysteria /etc/hysteria/fullchain.pem /etc/hysteria/privkey.pem
+    # 伪装目录跟随新域：config.yaml 的 masquerade.file.dir 改到新域 webroot，
+    # 并保证 webroot 有内容（nginx 全量重建在后面才跑，webroot 可能还没生成）。
+    local _cfg="/etc/hysteria/config.yaml" _webroot="/var/www/${hd}"
+    if [[ -s "${_cfg}" ]]; then
+        python3 - "${_cfg}" "${_webroot}" << 'PYEOF'
+import sys, yaml
+path, webroot = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    cfg = yaml.safe_load(f) or {}
+msq = cfg.get("masquerade") or {}
+if msq.get("type") == "file":
+    msq["file"] = {"dir": webroot}
+    cfg["masquerade"] = msq
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True, default_flow_style=False)
+PYEOF
+    fi
+    mkdir -p "${_webroot}"
+    if [[ ! -s "${_webroot}/index.html" ]]; then
+        local _tpl
+        _tpl="$(assign_template "${hd}" "hysteria2")"
+        fetch_template "${_tpl}" "${_webroot}/index.html" \
+            && log_info "Hy2 伪装 webroot 已生成: ${_webroot} (模板: ${_tpl})" \
+            || log_warn "Hy2 伪装 webroot 模板拉取失败，伪装将返回 404"
+    fi
     if ! systemctl restart hysteria-server.service; then
         log_warn "hysteria-server 重启失败，请检查: journalctl -u hysteria-server -n 20"
         return 1
