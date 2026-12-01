@@ -3973,11 +3973,18 @@ tail_upgrade_log() {
     echo ""
 
     if upgrade_job_is_alive "$pid_file"; then
-        echo -e "  ${GREEN}任务运行中${NC}，按 ${YELLOW}Ctrl+C${NC} 退出查看（不会终止后台任务）"
+        local job_pid
+        job_pid=$(cat "$pid_file" 2>/dev/null || true)
+        echo -e "  ${GREEN}任务运行中${NC}，任务结束时自动返回（也可按 ${YELLOW}Ctrl+C${NC} 提前退出，不会终止后台任务）"
         echo ""
         sleep 1
         trap : INT
-        tail -n 50 -f "$latest_log" || true
+        # --pid 让 tail 在后台任务进程退出时自动结束，不用一直 Ctrl+C 等
+        if [[ -n "$job_pid" ]] && kill -0 "$job_pid" 2>/dev/null; then
+            tail --pid="$job_pid" -n 50 -f "$latest_log" || true
+        else
+            tail -n 50 -f "$latest_log" || true
+        fi
         trap - INT
         echo ""
         if [[ -f "$status_file" ]]; then
