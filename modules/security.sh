@@ -463,18 +463,21 @@ _security_key_ensure_dir() {
 }
 
 _security_key_list() {
-    local key_file="$1" i=0 line ktype kcomment
+    local key_file="$1" i=0 line ktype kcomment kfp tmpf
     if [[ ! -s "$key_file" ]]; then
         log_info "（无授权公钥）"
         return 0
     fi
+    tmpf=$(mktemp)
     while IFS= read -r line; do
         [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
         (( i++ ))
         ktype=$(awk '{print $1}' <<< "$line")
         kcomment=$(awk 'NF>=3{for(j=3;j<=NF;j++) printf "%s%s",$j,(j<NF?" ":""); print ""}' <<< "$line")
-        printf "  %2d. %-40s  %s\n" "$i" "$ktype" "${kcomment:-（无注释）}"
+        kfp=$(printf '%s\n' "$line" > "$tmpf" && ssh-keygen -lf "$tmpf" 2>/dev/null | awk '{print $2}' || echo "?")
+        printf "  %2d. %-13s  %-16s  %s\n" "$i" "$ktype" "${kcomment:-（无注释）}" "${kfp}"
     done < "$key_file"
+    rm -f "$tmpf"
 }
 
 _security_key_append() {
