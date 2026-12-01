@@ -2055,24 +2055,52 @@ ${_doh_inc_xhttp}
 CONF
     fi
 
-    # Hysteria2 域名网站 (仅静态伪装站，无代理 location)。
+    # Hysteria2 域名网站：内容跟随 state 里的伪装类型（HYSTERIA2_MASQUERADE），
+    # 与 Hy2（UDP）的伪装是同一份设置，两边一致。
+    #   file   → 静态模板站（webroot）；proxy → 反代同一目标站；string → 返回固定串。
     # Hysteria2 本体走 UDP 443 直连，不经过 stream；这个块只服务浏览器
     # 访问 https://<hy2域名>。没有它，该域会落到 default 陷阱端口，
     # 浏览器看到自签 localhost 证书报错。
     local _hy2_domain="${HYSTERIA2_DOMAIN:-$(get_state 'HYSTERIA2_DOMAIN' '')}"
     if [[ -n "$_hy2_domain" ]]; then
-        local hy2_root hy2_cert
+        local hy2_root hy2_cert _hy2_masq _hy2_proxy_url _hy2_str _hy2_site_body
         hy2_root=$(get_root_domain "$_hy2_domain")
         hy2_cert=$(get_state "CERT_PATH_${hy2_root//./_}" "")
         [[ -z "$hy2_cert" ]] && hy2_cert="/etc/letsencrypt/live/${hy2_root}"
+        _hy2_masq=$(get_state "HYSTERIA2_MASQUERADE" "file")
+        _hy2_proxy_url=$(get_state "HYSTERIA2_MASQ_PROXY" "")
+        _hy2_str=$(get_state "HYSTERIA2_MASQ_STRING" "HelloWorld")
 
+        # webroot 模板照常生成（/_fake 内部路径用它；主站 location / 才跟随伪装类型）。
         mkdir -p "/var/www/${_hy2_domain}"
         generate_fake_site "/var/www/${_hy2_domain}" "${_hy2_domain}" "hysteria2"
+
+        # 按伪装类型生成 location / 的内容。
+        case "${_hy2_masq}" in
+            proxy)
+                [[ -z "${_hy2_proxy_url}" ]] && _hy2_proxy_url="https://news.ycombinator.com/"
+                _hy2_site_body="        proxy_pass ${_hy2_proxy_url};
+        proxy_ssl_server_name on;
+        proxy_set_header Host \$proxy_host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;"
+                ;;
+            string)
+                _hy2_site_body="        default_type text/plain;
+        return 200 '${_hy2_str}';"
+                ;;
+            *)
+                _hy2_site_body="        root  /var/www/${_hy2_domain};
+        index index.html;
+        try_files \$uri \$uri/ /index.html =404;"
+                ;;
+        esac
 
         cat >> "$_out" << CONF
 
 # ===================================================================
-# Hysteria2 ${_hy2_domain} — 网站 (仅静态伪装站)
+# Hysteria2 ${_hy2_domain} — 网站 (伪装: ${_hy2_masq})
 # ===================================================================
 server {
     listen 127.0.0.1:8380 ssl proxy_protocol;
@@ -2094,9 +2122,7 @@ server {
     }
 
     location / {
-        root  /var/www/${_hy2_domain};
-        index index.html;
-        try_files \$uri \$uri/ /index.html =404;
+${_hy2_site_body}
     }
 }
 CONF
