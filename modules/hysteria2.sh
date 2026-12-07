@@ -481,6 +481,7 @@ configure_hysteria2() {
             log_info "混淆: salamander (密码=独立混淆密码)"
         fi
         save_state "HYSTERIA2_OBFS" "salamander"
+        save_state "HYSTERIA2_OBFS_PASSWORD" "${obfs_pass}"
         save_state "HYSTERIA2_ECH" ""
         save_state "HYSTERIA2_ECH_PUBLIC" ""
     elif [[ "${obfs_num}" == "4" ]]; then
@@ -493,6 +494,7 @@ configure_hysteria2() {
             log_info "混淆: gecko (实验性，密码=独立混淆密码)"
         fi
         save_state "HYSTERIA2_OBFS" "gecko"
+        save_state "HYSTERIA2_OBFS_PASSWORD" "${obfs_pass}"
         save_state "HYSTERIA2_ECH" ""
         save_state "HYSTERIA2_ECH_PUBLIC" ""
         # Gecko 分片大小：默认留空（官方 512/1200）；填了就校验 0 < min ≤ max ≤ 2048，
