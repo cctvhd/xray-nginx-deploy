@@ -2366,7 +2366,7 @@ ${_doh_inc_reality}
 CONF
     fi
 
-    # XHTTP-Reality dest 伪装站（8326）：使用自有域名时生成
+    # vless-xhttp-reality dest 伪装站（8326）：使用自有域名时生成
     # xray 的 vless-xhttp-reality realitySettings.dest 指向此处
     # 主题 slot 3：NA 地区 3 主题时回绕到 usa（与 XHTTP_DOMAIN 相同）；
     # 如需独立主题，可在 assets/fake-site-na/ 新增第 4 个子目录
@@ -2382,7 +2382,7 @@ CONF
         cat >> "$_out" << CONF
 
 # ===================================================================
-# XHTTP-Reality dest 伪装站 ${XHTTP_REALITY_DOMAIN}（8326）
+# vless-xhttp-reality dest 伪装站 ${XHTTP_REALITY_DOMAIN}（8326）
 # ===================================================================
 server {
     listen 127.0.0.1:8326 ssl${_decoy_suffix};
