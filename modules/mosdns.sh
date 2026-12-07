@@ -368,9 +368,9 @@ _doh_proto_label() {
     local protos="${1:-}"
     local -a names=()
     [[ "$protos" == *xray-xhttp*    ]] && names+=("XHTTP")
-    [[ "$protos" == *xhttp-reality* ]] && names+=("XHTTP-Reality")
+    [[ "$protos" == *xhttp-reality* ]] && names+=("vless-xhttp-reality")
     [[ "$protos" == *xray-grpc*     ]] && names+=("gRPC")
-    [[ "$protos" == *xray-reality*  ]] && names+=("Reality")
+    [[ "$protos" == *xray-reality*  ]] && names+=("vless-reality")
     [[ "$protos" == *hysteria2*     ]] && names+=("Hysteria2(UDP)")
     [[ "$protos" == *singbox*       ]] && names+=("AnyTLS")
     [[ "$protos" == *naiveproxy*    ]] && names+=("NaiveProxy")

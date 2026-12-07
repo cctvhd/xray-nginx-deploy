@@ -688,9 +688,9 @@ _reality_sni_conflict_check() {
     local _slot="$1" _mode="$2" _domain="${3:-}"
     local _label _row _peer_slot
     if [[ "$_slot" == "xray-reality" ]]; then
-        _label="VLESS-Reality"; _row=4; _peer_slot="xhttp-reality"
+        _label="vless-reality"; _row=4; _peer_slot="xhttp-reality"
     else
-        _label="XHTTP-Reality"; _row=3; _peer_slot="xray-reality"
+        _label="vless-xhttp-reality"; _row=3; _peer_slot="xray-reality"
     fi
 
     # ⚠️ 域名/SNI 一律以 **state** 为准，不读内存变量（规则 1：本流程不改域名分配，
@@ -988,9 +988,9 @@ _reality_ask_slot_sni() {
     local tag="$1"
     local label own_key _sni_key row
     if [[ "$tag" == "xray-reality" ]]; then
-        label="VLESS-Reality"; own_key="REALITY_DOMAIN";       _sni_key="REALITY_SNI";       row=4
+        label="${CYAN:-}vless-reality${NC:-}"; own_key="REALITY_DOMAIN";       _sni_key="REALITY_SNI";       row=4
     else
-        label="XHTTP-Reality"; own_key="XHTTP_REALITY_DOMAIN"; _sni_key="XHTTP_REALITY_SNI"; row=3
+        label="${YELLOW:-}vless-xhttp-reality${NC:-}"; own_key="XHTTP_REALITY_DOMAIN"; _sni_key="XHTTP_REALITY_SNI"; row=3
     fi
     local own="${!own_key:-}" _pub_now _borrows=0
     _reality_slot_borrows_public "$tag" && _borrows=1
