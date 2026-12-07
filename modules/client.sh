@@ -575,14 +575,14 @@ show_client_links() {
 
     # XHTTP-REALITY 直连
     if [[ -n "${XHTTP_REALITY_URL:-}" ]]; then
-        echo -e "${GREEN}[XHTTP-Reality 直连]${NC}"
+        echo -e "${GREEN}[vless-xhttp-reality 直连]${NC}"
         echo "$XHTTP_REALITY_URL"
         echo ""
         echo "XHTTP Extra (已在链接中）:"
         echo "$XHTTP_EXTRA_REALITY_JSON"
         echo ""
         {
-            echo "# XHTTP-Reality 直连"
+            echo "# vless-xhttp-reality 直连"
             echo "$XHTTP_REALITY_URL"
             echo ""
             echo "# XHTTP Extra 参数（v2rayN XHTTP Extra 填入，已在链接中）"

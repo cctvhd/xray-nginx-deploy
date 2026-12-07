@@ -2163,12 +2163,12 @@ print_domain_protocol_overview() {
     # 行序**刻意与配置表一致**（edit_nodes.py 的 data 常量：xhttp / grpc /
     # xhttp-reality / reality / AnyTLS / Hysteria2 / Naiveproxy），下面的「表行」
     # 列就是那张表 1-7 行的行号 —— 用户看一眼就知道该改哪一行，不用在两张表之间对名字。
-    # （打印序原为 Reality 在前、XHTTP-Reality 在后，与表相反，已按表序调整。）
+    # （打印序原为 Reality 在前、vless-xhttp-reality 在后，与表相反，已按表序调整。）
     local -a _rows=(
         "VLESS-XHTTP|XHTTP_DOMAIN|"
         "gRPC-CDN|GRPC_DOMAIN|"
-        "XHTTP-Reality|XHTTP_REALITY_DOMAIN|XHTTP_REALITY_SNI"
-        "VLESS-Reality|REALITY_DOMAIN|REALITY_SNI"
+        "vless-xhttp-reality|XHTTP_REALITY_DOMAIN|XHTTP_REALITY_SNI"
+        "vless-reality|REALITY_DOMAIN|REALITY_SNI"
         "AnyTLS|ANYTLS_DOMAIN|"
         "Hysteria2|HYSTERIA2_DOMAIN|"
         "NaiveProxy|NAIVE_DOMAIN|"
@@ -2289,7 +2289,7 @@ offer_reality_preassign() {
 
     local _slot_line _slot_key _rest _slot_name _slot_tag _dom_key _pre_key
     local _pre _cl _cand _count _i _sel _tgt
-    for _slot_line in "REALITY|VLESS-Reality|xray-reality" "XHTTP_REALITY|XHTTP-Reality|xhttp-reality"; do
+    for _slot_line in "REALITY|vless-reality|xray-reality" "XHTTP_REALITY|vless-xhttp-reality|xhttp-reality"; do
         _slot_key="${_slot_line%%|*}"; _rest="${_slot_line#*|}"
         _slot_name="${_rest%%|*}"; _slot_tag="${_rest##*|}"
         _dom_key="${_slot_key}_DOMAIN"; _pre_key="${_slot_key}_PREALLOC"
@@ -2460,7 +2460,7 @@ _sni_switch_verify() {
         _self_hdr="# Reality dest 伪装站 ${_domain}（8321）"
     else
         _domain=$(get_state "XHTTP_REALITY_DOMAIN" "")
-        _self_hdr="# XHTTP-Reality dest 伪装站 ${_domain}（8326）"
+        _self_hdr="# vless-xhttp-reality dest 伪装站 ${_domain}（8326）"
     fi
     if [[ "$_mode" == "self" ]]; then
         if [[ "$_slot" == "xray-reality" ]]; then _map_port=8320; _dest_port=8321
@@ -2601,9 +2601,9 @@ apply_reality_sni_changes() {
     local _mode_key _tag _label
     for _slot in "${_todo[@]}"; do
         if [[ "$_slot" == "xray-reality" ]]; then
-            _mode_key="REALITY_SNI_MODE";       _tag="xray-reality";  _label="VLESS-Reality"
+            _mode_key="REALITY_SNI_MODE";       _tag="xray-reality";  _label="vless-reality"
         else
-            _mode_key="XHTTP_REALITY_SNI_MODE"; _tag="xhttp-reality"; _label="XHTTP-Reality"
+            _mode_key="XHTTP_REALITY_SNI_MODE"; _tag="xhttp-reality"; _label="vless-xhttp-reality"
         fi
         local _tv2="_REALITY_TARGET_MODE_${_slot//-/_}"
         _tgt="${!_tv2:-}"
