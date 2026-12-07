@@ -3090,6 +3090,9 @@ PY
 
     _restart_rotated_service "hysteria-server.service" "$backup" "$config" || exit 1
     save_state "HYSTERIA2_PASSWORD" "${new_password}"
+    # 上面的正则替换了 config.yaml 里全部 password: 行（认证 + obfs），
+    # 所以混淆密码也被轮换成新密码，state 必须跟上，否则订阅仍用旧混淆密码。
+    save_state "HYSTERIA2_OBFS_PASSWORD" "${new_password}"
     log_info "Hysteria2 密码已轮换"
 }
 
