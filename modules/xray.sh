@@ -2,7 +2,6 @@
 # ============================================================
 # modules/xray.sh
 # PROXY 头开关（state 持久化；见 generate_xray_config 内读取）：
-#   FALLBACK_PROXY_PROTOCOL    → 8350 回退链（xray xver ↔ nginx proxy_protocol）
 #   DECOY_SELF_PROXY_PROTOCOL  → 8321/8326 伪装站（xray xver ↔ nginx listen）
 
 # Xray 安装 + 三协议配置生成
@@ -1348,7 +1347,6 @@ generate_xray_config() {
     done
 
     # PROXY 头开关：每次生成从 state 读最新值（不覆盖用户 config.env 设置）
-    FALLBACK_PROXY_PROTOCOL=$(get_state "FALLBACK_PROXY_PROTOCOL" "0")
     DECOY_SELF_PROXY_PROTOCOL=$(get_state "DECOY_SELF_PROXY_PROTOCOL" "0")
     local _conf_path="${OUT_DIR:-/usr/local/etc/xray}/config.json"
 
@@ -1389,7 +1387,7 @@ generate_xray_config() {
     # do_reconf_xray（菜单 x）清空参数但保留 mode=public 时，若 collect 阶段没兜住，
     # 这里也要在写 config.json 前报错中止，绝不落盘空 serverNames / 空 dest。
     # ⚠️ 两个 guard 都以「槽存在」为前提：无槽（XHTTP_REALITY_DOMAIN 空 = 组合 g）
-    # 时既无 xhttp fallback 也无 8325 入站，公共参数空是**预期**，不得拦。
+    # 时既无 8325 入站，公共参数空是**预期**，不得拦。
     if [[ -n "${REALITY_DOMAIN:-}" ]] && _reality_slot_borrows_public xray-reality \
         && [[ -z "${REALITY_SERVER_NAMES[0]:-}" ]]; then
         log_error "vless-reality 借公共 SNI 但 REALITY_SERVER_NAMES 为空，拒绝生成 config.json"
@@ -1528,23 +1526,8 @@ generate_xray_config() {
     done
     sid_json="${sid_json%,}"
 
-    # ── 组合 g（无 xhttp-reality 槽）：跳过 fallbacks[0] 与 8325 入站 ──
-    # 判定条件：槽存在且 XHTTP_REALITY_DOMAIN 非空（不靠 SNI 模式）。
-    # 配置表空槽 → state 的 XHTTP_REALITY_DOMAIN 空 → load_domain_state 兜底后仍空。
-    # 两个函数用内层无引号 heredoc 展开变量（外层 heredoc 的 $( ) 结果不二次展开），
+    # 内层无引号 heredoc 展开变量（外层 heredoc 的 $( ) 结果不二次展开）；
     # 槽不存在时返回空 → JSON 数组相应少一个元素，全部合法（已实测）。
-    _xhttp_path_fallback_json() {
-        # fallbacks[0]：xhttp-path → 8325。xver 固定 1（8325 acceptProxyProtocol=true，必须收 PROXY）。
-        # 这是 fallbacks 数组的**首元素** → 输出含完整对象 + 尾逗号 + 换行（无前导逗号）。
-        [[ -n "${XHTTP_REALITY_DOMAIN:-}" ]] || return 0
-        cat <<XHTTPFB
-                        {
-                            "path": "${XHTTP_PATH}",
-                            "dest": "127.0.0.1:8325",
-                            "xver": 1
-                        },
-XHTTPFB
-    }
     # 两个 XHTTP 入站服务端 mode 都写 auto（用户要求：服务端客户端都 auto）。
     # 客户端 auto + Reality 时实际按 stream-one 拨号（Xray dialer.go），
     # 服务端 auto 接受 stream-one / stream-up / packet-up 任意一种（hub.go），
@@ -1761,9 +1744,7 @@ ${_blocked_domains_routing}
                 "security": "none",
                 "grpcSettings": {
                     "serviceName":           "${GRPC_SERVICE_NAME}",
-                    "multiMode":             false,
-                    "idle_timeout":          60,
-                    "health_check_timeout":  20
+                    "multiMode":             false
                 },
                 "sockopt": {
                     "trustedXForwardedFor": ["X-Real-IP"]
@@ -1788,19 +1769,7 @@ ${_blocked_domains_routing}
                         "flow": "xtls-rprx-vision"
                     }
                 ],
-                "decryption": "none",
-                "fallbacks":  [
-$(_xhttp_path_fallback_json)
-                    {
-                        "path": "/${GRPC_SERVICE_NAME}",
-                        "dest": "127.0.0.1:8350",
-                        "xver": ${FALLBACK_PROXY_PROTOCOL}
-                    },
-                    {
-                        "dest": "127.0.0.1:8350",
-                        "xver": ${FALLBACK_PROXY_PROTOCOL}
-                    }
-                ]
+                "decryption": "none"
             },
             "streamSettings": {
                 "network":  "tcp",
