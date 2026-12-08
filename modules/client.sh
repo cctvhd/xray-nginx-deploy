@@ -149,15 +149,22 @@ for inb in c['inbounds']:
     #   xPaddingBytes 与服务端 live 配置同步（服务端 extra 里客户端有意义的只有这一项；
     #   scStreamUpServerSecs 是服务端上行流时长、headers 是服务端响应头，客户端不填）。
     #   CDN 节点 extra = xmux（客户端多路复用，仅客户端生效）+ xPaddingBytes；
-    #   直连 reality 节点 extra = 只有 xPaddingBytes，不加 xmux（直连加 xmux 会断流）。
+    #   直连 reality 节点 extra = xmux（maxConcurrency 1）+ xPaddingBytes。
+    #   直连不用默认复用的原因（2026-12-08 实测）：不写 xmux 时默认 maxConcurrency 16-32，
+    #   所有流挤在 1-2 条 TCP 上；线路丢包约 16% 时 head-of-line blocking 把速度压到约 60kbps。
+    #   maxConcurrency 1 让每个流独占一条 TCP，丢包只卡单个流，实测约 12Mbps。
+    #   旧注释“直连加 xmux 会断流”已废弃：当时很可能只写了个别 xmux 参数，
+    #   其余项失去默认值变成不限制、连接无限复用才断流；五项写全就不会。
     #   xmux 规则：五项必须写全；hKeepAlivePeriod 是整数，不能写范围；不能与 maxConnections 同用。
-    #   A 组（默认）：maxConcurrency 16-32 / hMaxRequestTimes 600-900 / hMaxReusableSecs 1800-3000。
+    #   A 组（CDN 默认）：maxConcurrency 16-32 / hMaxRequestTimes 600-900 / hMaxReusableSecs 1800-3000。
+    #   直连组：maxConcurrency 1，其余四项与 A 组相同。
     read -r XHTTP_EXTRA_CDN_JSON XHTTP_EXTRA_CDN_ENC XHTTP_EXTRA_REALITY_JSON XHTTP_EXTRA_REALITY_ENC < <(python3 -c "
 import json, urllib.parse
 pad = '${XHTTP_PADDING}'
 xmux = {'maxConcurrency': '16-32', 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000', 'hKeepAlivePeriod': 30}
+xmux_real = {'maxConcurrency': 1, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000', 'hKeepAlivePeriod': 30}
 cdn = {'xmux': xmux, 'xPaddingBytes': pad}
-real = {'xPaddingBytes': pad}
+real = {'xPaddingBytes': pad, 'xmux': xmux_real}
 for obj in (cdn, real):
     s = json.dumps(obj, separators=(',', ':'))
     print(s, urllib.parse.quote(s, safe=''), end=' ')
@@ -166,8 +173,8 @@ for obj in (cdn, real):
         # python 失败时的兜底（padding 取默认值）
         XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-300"}'
         XHTTP_EXTRA_CDN_ENC='%7B%22xmux%22%3A%7B%22maxConcurrency%22%3A%2216-32%22%2C%22cMaxReuseTimes%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%2C%22hKeepAlivePeriod%22%3A30%7D%2C%22xPaddingBytes%22%3A%22100-300%22%7D'
-        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-300"}'
-        XHTTP_EXTRA_REALITY_ENC='%7B%22xPaddingBytes%22%3A%22100-300%22%7D'
+        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-300","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
+        XHTTP_EXTRA_REALITY_ENC='%7B%22xPaddingBytes%22%3A%22100-300%22%2C%22xmux%22%3A%7B%22maxConcurrency%22%3A1%2C%22cMaxReuseTimes%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%2C%22hKeepAlivePeriod%22%3A30%7D%7D'
     fi
 
     # CDN 节点分享链接的 encryption 参数（字符均为 URI 安全字符，无需编码）
