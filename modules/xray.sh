@@ -1306,6 +1306,29 @@ WGJSON
 }
 
 # ── 生成 xray config.json ────────────────────────────────────
+# ── 路由域名统一入口 ─────────────────────────────────────────────
+# Xray 路由/DNS 的 domain 数组里，裸域名 = 子串匹配（"ethz.ch" 会命中
+# fakeethz.ch / ethz.ch.evil.com）。不管域名是自己的还是借来的第三方，
+# 生成路由项一律走这里，强制带前缀；已带前缀的不重复加。
+# 用法：_xray_route_domains <前缀> <域名...>
+#   前缀：full（精确单主机）/ domain（域+子域）/ keyword / regexp / geosite
+# 输出：逗号分隔的带引号 JSON 项，如 "full:ethz.ch","full:m.ethz.ch"
+# 注意：realitySettings.serverNames / dokodemo 的 address 不走这里，
+# 它们是目标地址/精确 SNI，本身就不是匹配项，裸写才是对的。
+_xray_route_domains() {
+    local _prefix="$1"; shift
+    local _d _out=""
+    for _d in "$@"; do
+        [[ -n "$_d" ]] || continue
+        case "$_d" in
+            full:*|domain:*|keyword:*|regexp:*|geosite:*) ;;
+            *) _d="${_prefix}:${_d}" ;;
+        esac
+        _out+="\"${_d}\","
+    done
+    printf '%s' "${_out%,}"
+}
+
 generate_xray_config() {
     log_step "生成 Xray 配置文件..."
 
@@ -1351,16 +1374,8 @@ generate_xray_config() {
     # Xray 路由 domain 数组里不带前缀的裸域名是子串匹配："ethz.ch" 也会命中
     # fakeethz.ch / ethz.ch.evil.com；必须加 full: 做精确匹配。
     # 注意：realitySettings.serverNames 那边不走这份变量，仍用裸域名（它本身就是精确匹配）。
-    local sn_json=""
-    for sn in "${REALITY_SERVER_NAMES[@]}"; do
-        [[ -n "$sn" ]] || continue
-        case "$sn" in
-            full:*|domain:*|keyword:*|regexp:*|geosite:*) ;;
-            *) sn="full:${sn}" ;;
-        esac
-        sn_json+="\"${sn}\","
-    done
-    sn_json="${sn_json%,}"
+    local sn_json
+    sn_json=$(_xray_route_domains "full" "${REALITY_SERVER_NAMES[@]}")
 
     # XHTTP_REALITY_SNI / XHTTP_REALITY_DOMAIN 由 collect_reality_params() 交互式设置并已赋值
     # 此处只做持久化；两者互斥：设了 DOMAIN 则 SNI 不生效
@@ -1475,10 +1490,12 @@ generate_xray_config() {
         _xhttp_reality_dest="127.0.0.1:4432"
         _xhttp_reality_xver="0"   # dokodemo 固定 0（不收 PROXY）
         _xhttp_reality_sn="\"${XHTTP_REALITY_SNI}\""
+        local _xhttp_sn_entry
+        _xhttp_sn_entry=$(_xray_route_domains "full" "${XHTTP_REALITY_SNI}")
         _dokodemo_xhttp_routing='            {
                 "type":        "field",
                 "inboundTag":  ["dokodemo-xhttp-reality"],
-                "domain":      ["full:'"${XHTTP_REALITY_SNI}"'"],
+                "domain":      ['"${_xhttp_sn_entry}"'],
                 "outboundTag": "direct"
             },
             {
@@ -1600,15 +1617,11 @@ XHTTPIN
     # 必须排在下面 geosite:cn→warp 之前：这些域现在在 geosite 的 CATEGORY-PT 分类里
     # （实测，非 cn/tld-cn），但 geosite.dat 随 xray 升级更新，一旦将来并进 cn 分类，
     # 排在 warp 之后的规则就会被静默截走而永不生效。
+    local _blocked_domains_json
+    _blocked_domains_json=$(_xray_route_domains "domain" btschool.club pthome.org tjupt.org m-team.cc nanyangpt.com)
     local _blocked_domains_routing='            {
                 "type":        "field",
-                "domain":      [
-                    "domain:btschool.club",
-                    "domain:pthome.org",
-                    "domain:tjupt.org",
-                    "domain:m-team.cc",
-                    "domain:nanyangpt.com"
-                ],
+                "domain":      ['"${_blocked_domains_json}"'],
                 "outboundTag": "block"
             },'
 
@@ -1842,6 +1855,31 @@ $(_xhttp_path_fallback_json)
     ]
 }
 CONF
+
+    # ── 兜底校验：路由/DNS 的域名匹配项必须带前缀 ───────────────────
+    # 生成器以后不管从哪来域名（自己的、借来的第三方、用户手输的），都必须
+    # 经过 _xray_route_domains；这里再扫一遍刚生成的 config.json，裸域名
+    # （子串匹配）直接报错退出，旧配置不动、不重启、不生效。
+    if ! python3 - "$_conf_path" << 'PYEOF'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+bad = []
+def check(entries, where):
+    for e in entries or []:
+        if not e.startswith(("full:", "domain:", "keyword:", "regexp:", "geosite:")):
+            bad.append(where + ": " + e)
+for r in cfg.get("routing", {}).get("rules", []):
+    check(r.get("domain"), "routing")
+for s in cfg.get("dns", {}).get("servers", []):
+    check(s.get("domains"), "dns")
+if bad:
+    print("裸域名（无前缀，子串匹配）: " + "; ".join(bad), file=sys.stderr)
+    sys.exit(1)
+PYEOF
+    then
+        log_error "Xray 配置里有裸域名匹配项，拒绝生效"
+        return 1
+    fi
 
     log_info "Xray 配置文件生成完成"
 }
