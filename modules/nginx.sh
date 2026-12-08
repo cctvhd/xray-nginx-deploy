@@ -1843,8 +1843,12 @@ server {
         limit_conn_log_level notice;
 
         # 2026-12-08 A/B 实测：不要换成 grpc_pass。CDN xhttp 节点从 proxy_pass 切到
-        # grpc_pass 后 10 分钟出现 11 次 500/502（6 次 POST 500 集中在同一秒、各约 27.7s），
-        # 客户端断断续续；切回 proxy_pass 后 9400+ 请求零报错、最长连接 20 分钟。
+        # grpc_pass 后约 30 分钟内 25530 个请求中出现 13 次 500/502（6 次 POST 500 集中在
+        # 同一秒、各约 27.7s），客户端断断续续；切回 proxy_pass 后 9400+ 请求零报错、
+        # 最长连接 20 分钟。根因：lv vhost error.log 里 75 次 gRPC error 5 NOT_FOUND
+        #（Xray 拒绝请求）+ 36 次 upstream prematurely closed connection。
+        # 另：nginx 上游不做 H2 多路复用，一条连接一次只跑一个请求，keepalive 只是
+        # 排队轮流复用；切 grpc_pass 省的只是本机回环建连开销，收益很小。
         # CF 会剥掉 Content-Type: application/grpc，但 POST/GET 回源都是 HTTP/2.0，
         # 所以“HTTP/2 to Origin”是通的，问题不在 CF。没有新证据不要再切 grpc_pass。
         proxy_pass              http://vless_xhttp_backend;
