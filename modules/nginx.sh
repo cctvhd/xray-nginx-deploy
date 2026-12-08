@@ -3,7 +3,6 @@
 # modules/nginx.sh
 # Nginx 安装 + 配置文件生成
 # ============================================================
-# PROXY 头开关（state 持久化；见 generate_fallback_conf / generate_servers_conf 内读取）
 
 
 # ── 安装 Nginx 官方最新稳定版 ────────────────────────────────
@@ -1534,8 +1533,9 @@ upstream vless_xhttp_backend {
     server 127.0.0.1:8300 max_fails=0 fail_timeout=30s;
     keepalive          256;
     keepalive_requests 10000;
-# 与 Xray xhttp hMaxReusableSecs(1800-3600s) 形成梯度
-# nginx(300s) < Xray 上限(3600s)，确保 nginx 先回收，避免持有对 Xray 已关闭的连接
+# nginx 自己回收空闲上游连接；300s 只是本地回收周期，和 Xray 没有联动
+# （hMaxReusableSecs 是客户端→CF 一段的参数，管不到 nginx→Xray 这一段）
+# 注意：当前 location 设置了 Connection "close"，所以这里的 keepalive 实际上不生效
 keepalive_timeout 300s;
 }
 
@@ -1543,9 +1543,8 @@ upstream vless_grpc_backend {
     server 127.0.0.1:8310 max_fails=0 fail_timeout=30s;
     keepalive          128;
     keepalive_requests 1000;
-    # Fix: nginx must recycle before xray grpc idle_timeout(60s)
-    # nginx(50s) < xray(60s): nginx closes idle conn first, preventing reuse of connections xray has already closed
-    # See: nginx ngx_http_upstream_module keepalive_timeout docs
+    # nginx 自己回收空闲上游连接，和 Xray 没有联动
+    # （Xray 的 idle_timeout/health_check_timeout 只在客户端出站生效，服务端入站忽略）
     keepalive_timeout  50s;
 }
 CONF
@@ -1553,114 +1552,6 @@ CONF
     log_info "upstream 配置生成完成"
 }
 
-# ── 生成 fallback.conf ───────────────────────────────────────
-# P1修复：xhttp location 路径使用 ${XHTTP_PATH} 变量（与 xray 保持一致）
-generate_fallback_conf() {
-    # 每次生成从 state 读最新值（不覆盖用户 config.env 设置）
-    FALLBACK_PROXY_PROTOCOL=$(get_state "FALLBACK_PROXY_PROTOCOL" "0")
-    local _conf_root="${OUT_DIR:-/etc/nginx}"
-    # 根据 FALLBACK_PROXY_PROTOCOL 决定是否启用 proxy_protocol
-    local _listen_suffix=""
-    local _ip_header_var="\$final_real_ip"
-    local _proxy_suffix_text="不发送 PROXY header"
-    local _listen_comment="因此 listen 不加 proxy_protocol"
-
-    if [ "$FALLBACK_PROXY_PROTOCOL" = "1" ]; then
-        _listen_suffix=" proxy_protocol"
-        _ip_header_var="\$proxy_protocol_addr"
-        _proxy_suffix_text="发送 PROXY header"
-        _listen_comment="因此 listen 加 proxy_protocol"
-    fi
-
-    log_step "生成 fallback 配置..."
-
-    if declare -F load_latency_params &>/dev/null; then
-        load_latency_params
-    else
-        LATENCY_GRPC_TIMEOUT=120
-        LATENCY_PROXY_TIMEOUT=7200
-    fi
-
-    cat > "${_conf_root}/conf.d/fallback.conf" << CONF
-# ============================================================
-# /etc/nginx/conf.d/fallback.conf
-# Reality Fallback 入口
-# P1修复：xhttp path 与 xray 保持一致（均使用 XHTTP_PATH 变量）
-# 注意：Xray Reality fallback xver=${FALLBACK_PROXY_PROTOCOL}，${_proxy_suffix_text}，
-# ${_listen_comment}
-# ============================================================
-server {
-listen 127.0.0.1:8350${_listen_suffix};
-    server_name   _;
-    access_log    off;
-    server_tokens off;
-    gzip          on;
-    gzip_vary     on;
-    gzip_comp_level 2;
-    gzip_min_length 1000;
-    gzip_types    text/plain text/css application/json application/javascript
-                  text/xml application/xml application/xml+rss text/javascript
-                  image/svg+xml;
-
-    # P1修复：路径与 xray xhttpSettings.path 保持一致
-    location ${XHTTP_PATH} {
-        gzip off;
-        proxy_pass              http://vless_xhttp_backend;
-        proxy_http_version      1.1;
-        # Fix: "close" disables upstream keepalive reuse; xhttp half-close causes broken-pipe with Connection ""
-        proxy_set_header        Connection "close";
-        proxy_set_header        Host \$host;
- # fallback 经 xver=${FALLBACK_PROXY_PROTOCOL} 转发，${_proxy_suffix_text}，使用 ${_ip_header_var} 获取真实 IP
-        proxy_set_header        X-Real-IP ${_ip_header_var};
-        proxy_set_header        X-Forwarded-For ${_ip_header_var};
-        proxy_buffering         off;
-        proxy_request_buffering off;
-        proxy_cache             off;
-        proxy_next_upstream         off;
-        proxy_next_upstream_timeout 0;
-        proxy_next_upstream_tries   0;
-        client_max_body_size    0;
-        proxy_connect_timeout   15s;
-        proxy_send_timeout      ${LATENCY_PROXY_TIMEOUT}s;
-        proxy_read_timeout      ${LATENCY_PROXY_TIMEOUT}s;
-        # P5修复：fallback 长连接单独覆盖
-        keepalive_timeout       ${LATENCY_PROXY_TIMEOUT}s;
-    }
-
-    location /${GRPC_SERVICE_NAME} {
-        gzip off;
-        grpc_pass            grpc://vless_grpc_backend;
-        grpc_set_header      Host \$host;
-        grpc_next_upstream   off;
-        grpc_connect_timeout 15s;
-        grpc_send_timeout    ${LATENCY_GRPC_TIMEOUT}s;
-        grpc_read_timeout    ${LATENCY_GRPC_TIMEOUT}s;
-        # fallback 直连长连接，跟 Reality 入口保持长超时
-        grpc_buffer_size     128k;
-        grpc_socket_keepalive on;
-        keepalive_timeout    ${LATENCY_GRPC_TIMEOUT}s;
-        client_max_body_size 0;
-        client_body_timeout ${LATENCY_GRPC_TIMEOUT}s;
-        send_timeout ${LATENCY_GRPC_TIMEOUT}s;
-    }
-
-    location / {
-        root      /var/www/${REALITY_DOMAIN:-${XHTTP_DOMAIN:-html}};
-        index     index.html;
-        try_files \$uri \$uri/ /index.html;
- add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
- add_header X-Content-Type-Options nosniff always;
- add_header X-Frame-Options DENY always;
- add_header Referrer-Policy "strict-origin-when-cross-origin" always;
- add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
-        add_header Cache-Control "public, max-age=3600" always;
- add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests;" always;
-    }
-}
-CONF
-
-    log_info "fallback 配置生成完成"
-}
 
 # ── 清理已不在域名表中的伪装站目录 ───────────────────────────
 # 域名表（ALL_DOMAINS，由注册表派生）是唯一事实来源：表里没有的域，它的
@@ -2567,7 +2458,7 @@ run_nginx() {
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf
-    generate_fallback_conf
+    rm -f /etc/nginx/conf.d/fallback.conf  # 旧版残留清理：fallbacks 已删，8350 不再生成
     generate_servers_conf
     generate_trap_cert          # P3：生成陷阱端口自签证书
     generate_nginx_conf

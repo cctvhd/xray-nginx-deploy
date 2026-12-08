@@ -683,7 +683,6 @@ _preflight_check_internal_ports() {
         [8340]="caddy-naive"
         [8320]="xray reality-direct"
         [8325]="xray vless-xhttp-reality"
-        [8350]="nginx fallback"
         [8360]="nginx middle->anytls"
         [8380]="nginx xhttp ssl"
         [8390]="nginx grpc ssl"
@@ -691,10 +690,10 @@ _preflight_check_internal_ports() {
         [8410]="nginx DoH 入口"
         [15353]="mosdns-x DoH 后端"
     )
-    if (( ${#_internal_ports[@]} != 13 )); then
+    if (( ${#_internal_ports[@]} != 12 )); then
         _preflight_fail \
             "Check 4a: 内部端口表数量异常" \
-            "期望 13 个端口，实际 ${#_internal_ports[@]} 个 —— 可能某两个常量被改成同值" \
+            "期望 12 个端口，实际 ${#_internal_ports[@]} 个 —— 可能某两个常量被改成同值" \
             "nginx upstream / proxy_pass 会指向错误后端，整个栈不可用" \
             "检查 modules/{nginx,xray,singbox,naive,mosdns}.sh 中的端口常量"
     fi
@@ -2436,7 +2435,7 @@ do_conf_nginx() {
     generate_ssl_conf
     generate_upstreams_conf
     generate_trap_cert
-    generate_fallback_conf
+    rm -f /etc/nginx/conf.d/fallback.conf  # 旧版残留清理：fallbacks 已删，8350 不再生成
     generate_servers_conf
     # 须在 generate_nginx_conf 之前：SNI map 由后者生成。
     # declare -F 门控：install.sh 与 modules/nginx.sh 版本错位时（如 bash <(curl ...)
@@ -2817,7 +2816,7 @@ _sync_nginx_after_credential_reset() {
 
     load_module nginx
     generate_upstreams_conf
-    generate_fallback_conf
+    rm -f /etc/nginx/conf.d/fallback.conf  # 旧版残留清理：fallbacks 已删，8350 不再生成
     generate_servers_conf || return 1
     # 静默同步：已配 DoH 时补回 SNI 路由；未配置则完全不打扰（不弹菜单）。
     # declare -F 门控同上：模块版本错位时旧模块没这个函数，不能裸调，但也不能
@@ -2926,8 +2925,9 @@ for inbound in config.get("inbounds", []):
         xhttp["path"] = new_xhttp_path
         changed += 1
 
-    # reality-direct 的 XHTTP fallback（dest=8325）路径也要同步轮换，
-    # 否则轮换后 fallbacks[0].path 残留旧 XHTTP_PATH，与 xhttpSettings 不一致。
+    # 兼容旧配置：2026-12-08 前生成的 config 可能还有 reality-direct 的
+    # XHTTP fallback（dest=8325），轮换时也要同步其 path；新生成的配置已无
+    # fallbacks，这段循环直接为空，不影响任何东西。
     for fb in inbound.get("settings", {}).get("fallbacks", []):
         if fb.get("dest") == "127.0.0.1:8325" and "path" in fb:
             fb["path"] = new_xhttp_path
@@ -2973,7 +2973,7 @@ PY
     RESET_XRAY_BACKUP="$backup"
     _restart_rotated_service "xray.service" "$backup" "$config" "1" || exit 1
     # 关键：必须同步回 shell 内存变量，不能只 save_state 写文件。
-    # 后续同一次运行里的 _sync_nginx_after_credential_reset → generate_servers_conf/fallback_conf
+    # 后续同一次运行里的 _sync_nginx_after_credential_reset → generate_servers_conf
     # 直接内插 ${XHTTP_PATH}（nginx.sh 不重读 state）；若内存变量仍是旧值，
     # nginx 的 xhttp location 会停留在旧 path，与已轮换的 config/订阅错位 → xhttp 节点全挂。
     XRAY_UUID="${new_uuid}"
@@ -4337,7 +4337,7 @@ run_full_install_flow() {
     generate_ssl_conf
     generate_upstreams_conf
     generate_trap_cert
-    generate_fallback_conf
+    rm -f /etc/nginx/conf.d/fallback.conf  # 旧版残留清理：fallbacks 已删，8350 不再生成
     generate_servers_conf
     # 须在 generate_nginx_conf 之前：SNI map 由后者生成。
     # declare -F 门控：install.sh 与 modules/nginx.sh 版本错位时（如 bash <(curl ...)

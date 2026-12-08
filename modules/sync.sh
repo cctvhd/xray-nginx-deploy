@@ -164,7 +164,7 @@ sync_refresh_nginx_routes() {
     generate_cf_realip_conf
     generate_ssl_conf
     generate_upstreams_conf
-    generate_fallback_conf
+    rm -f /etc/nginx/conf.d/fallback.conf  # 旧版残留清理：fallbacks 已删，8350 不再生成
     generate_servers_conf
     generate_nginx_conf
     reload_nginx
