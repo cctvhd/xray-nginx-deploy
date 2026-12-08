@@ -619,6 +619,18 @@ generate_ssl_conf() {
         ipv6_resolver="ipv6=off"
     fi
 
+    # TLS 1.3 密钥交换组：Chrome 默认发 X25519MLKEM768（后量子），主流站都支持；
+    # 不加它也能连（回落到 X25519），但指纹和现代网站不一致。OpenSSL >= 3.5 才认
+    # 这个组，低版本写进去 nginx -t 会失败，所以按 nginx 实际链接的 OpenSSL 版本
+    # 条件添加，放最前面。8321/8326 等 dest 块都 include 这份 common.conf，一改全改。
+    local _curves="X25519:P-256:P-384"
+    local _nginx_ossl _ossl_ver
+    _nginx_ossl=$(nginx -V 2>&1 | grep -o 'OpenSSL [0-9][0-9.]*' | awk '{print $2}' | head -n1)
+    _ossl_ver="${_nginx_ossl:-$(openssl version 2>/dev/null | awk '{print $2}')}"
+    if [[ -n "$_ossl_ver" ]] && [[ "$(printf '%s\n%s\n' "3.5" "$_ossl_ver" | sort -V | tail -n1)" == "$_ossl_ver" ]]; then
+        _curves="X25519MLKEM768:X25519:P-256:P-384"
+    fi
+
     cat > /etc/nginx/ssl/common.conf << CONF
 # ===================================================
 # /etc/nginx/ssl/common.conf
@@ -628,7 +640,7 @@ ssl_protocols TLSv1.3 TLSv1.2;
 ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256;
 ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256;
 ssl_prefer_server_ciphers on;
-ssl_conf_command Curves X25519:P-256:P-384;
+ssl_conf_command Curves ${_curves};
 ssl_session_cache shared:SSL:10m;
 ssl_session_timeout 1d;
 ssl_session_tickets off;
