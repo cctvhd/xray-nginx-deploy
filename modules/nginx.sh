@@ -674,7 +674,8 @@ select_nginx_profile() {
         # P5修复：全局 keepalive 改小，在 location 内单独覆盖长连接
         NGINX_KEEPALIVE_TIMEOUT=65
         NGINX_KEEPALIVE_REQUESTS=5000
-        NGINX_OPEN_FILE_CACHE_MAX=2000
+        # 伪装站总共只有几十个文件，max 不需要上万（2026-12-08：第 4 条）
+        NGINX_OPEN_FILE_CACHE_MAX=1000
         NGINX_OPEN_FILE_CACHE_INACTIVE=120
         NGINX_OPEN_FILE_CACHE_VALID=60
         NGINX_OPEN_FILE_CACHE_MIN_USES=2
@@ -683,7 +684,7 @@ select_nginx_profile() {
         NGINX_WORKER_CONNECTIONS=8192
         NGINX_KEEPALIVE_TIMEOUT=65
         NGINX_KEEPALIVE_REQUESTS=8000
-        NGINX_OPEN_FILE_CACHE_MAX=100000
+        NGINX_OPEN_FILE_CACHE_MAX=1000
         NGINX_OPEN_FILE_CACHE_INACTIVE=240
         NGINX_OPEN_FILE_CACHE_VALID=120
         NGINX_OPEN_FILE_CACHE_MIN_USES=1
@@ -692,7 +693,7 @@ select_nginx_profile() {
         NGINX_WORKER_CONNECTIONS=16384
         NGINX_KEEPALIVE_TIMEOUT=65
         NGINX_KEEPALIVE_REQUESTS=10000
-        NGINX_OPEN_FILE_CACHE_MAX=200000
+        NGINX_OPEN_FILE_CACHE_MAX=2000
         NGINX_OPEN_FILE_CACHE_INACTIVE=300
         NGINX_OPEN_FILE_CACHE_VALID=120
         NGINX_OPEN_FILE_CACHE_MIN_USES=1
@@ -816,7 +817,7 @@ http {
 
     client_max_body_size        0;
 client_body_timeout 60s;  # 修复: 7200→60s 防慢速攻击；代理 location 内显式覆盖 7200s
-    client_header_timeout       300s;
+    client_header_timeout       15s;
     # P7修复：缓冲区按实际需求收缩，避免峰值内存超物理内存
     client_body_buffer_size     128k;
     client_header_buffer_size   4k;
@@ -885,8 +886,8 @@ $(generate_sni_map)
     }
 
     server {
-        listen 443 fastopen=256;
-        listen [::]:443 fastopen=256;
+        listen 443 reuseport fastopen=256;
+        listen [::]:443 reuseport fastopen=256;
         ssl_preread           on;
         proxy_pass            \$backend;
         proxy_connect_timeout 10s;
@@ -2206,7 +2207,6 @@ server {
 
     ssl_certificate     ${_cert}/fullchain.pem;
     ssl_certificate_key ${_cert}/privkey.pem;
-    include /etc/nginx/ssl/common.conf;
 
     root        /var/www/${_dom};
     index       index.html;
@@ -2258,7 +2258,6 @@ server {
     ssl_certificate     ${reality_cert_path}/fullchain.pem;
     ssl_certificate_key ${reality_cert_path}/privkey.pem;
     http2 on;
-    include /etc/nginx/ssl/common.conf;
 
     root        /var/www/${REALITY_DOMAIN};
     index       index.html;
@@ -2303,7 +2302,6 @@ server {
     ssl_certificate     ${xhttp_reality_cert_path}/fullchain.pem;
     ssl_certificate_key ${xhttp_reality_cert_path}/privkey.pem;
     http2 on;
-    include /etc/nginx/ssl/common.conf;
 
     root        /var/www/${XHTTP_REALITY_DOMAIN};
     index       index.html;

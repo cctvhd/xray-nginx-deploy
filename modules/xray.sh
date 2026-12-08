@@ -1571,8 +1571,9 @@ generate_xray_config() {
             },
             "sniffing": {
                 "enabled":      true,
-                "destOverride": ["http", "tls", "quic"],
-                "metadataOnly": false
+                "destOverride": ["http", "tls"],
+                "metadataOnly": false,
+                "routeOnly":    true
             }
         }
 XHTTPIN
@@ -1725,8 +1726,9 @@ ${_blocked_domains_routing}
             },
             "sniffing": {
                 "enabled":      true,
-                "destOverride": ["http", "tls", "quic"],
-                "metadataOnly": false
+                "destOverride": ["http", "tls"],
+                "metadataOnly": false,
+                "routeOnly":    true
             }
         },
 
@@ -1752,8 +1754,9 @@ ${_blocked_domains_routing}
             },
             "sniffing": {
                 "enabled":      true,
-                "destOverride": ["http", "tls", "quic"],
-                "metadataOnly": false
+                "destOverride": ["http", "tls"],
+                "metadataOnly": false,
+                "routeOnly":    true
             }
         },
 
@@ -1788,8 +1791,9 @@ ${_blocked_domains_routing}
             },
             "sniffing": {
                 "enabled":      true,
-                "destOverride": ["http", "tls", "quic"],
-                "metadataOnly": false
+                "destOverride": ["http", "tls"],
+                "metadataOnly": false,
+                "routeOnly":    true
             }
         }$(_xhttp_inbound_json)${_dokodemo_reality_inbound}${_dokodemo_xhttp_inbound}
     ],
