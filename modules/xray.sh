@@ -1347,9 +1347,17 @@ generate_xray_config() {
 
     local user_timeout=30000
 
+    # sn_json 只用于下面 dokodemo-reality 的路由 domain 数组（1427 行）。
+    # Xray 路由 domain 数组里不带前缀的裸域名是子串匹配："ethz.ch" 也会命中
+    # fakeethz.ch / ethz.ch.evil.com；必须加 full: 做精确匹配。
+    # 注意：realitySettings.serverNames 那边不走这份变量，仍用裸域名（它本身就是精确匹配）。
     local sn_json=""
     for sn in "${REALITY_SERVER_NAMES[@]}"; do
         [[ -n "$sn" ]] || continue
+        case "$sn" in
+            full:*|domain:*|keyword:*|regexp:*|geosite:*) ;;
+            *) sn="full:${sn}" ;;
+        esac
         sn_json+="\"${sn}\","
     done
     sn_json="${sn_json%,}"
