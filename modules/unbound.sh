@@ -318,8 +318,11 @@ generate_main_config() {
     local threads mem_gb msg_cache rrset_cache
     threads=$(get_thread_count)
     mem_gb=$(get_effective_mem_gb)
-    msg_cache="256m"
-    rrset_cache="512m"
+    # 2G 内存机器：256m/512m 上限 + 额外开销可吃 1G 以上，同机还跑 nginx/Xray/
+    # sing-box/Hysteria/Caddy/mosdns，OOM 风险；32m/64m 已够用（个人代理 VPS
+    # 的实际工作集约 50MB）。>=8GB 那档不动。
+    msg_cache="32m"
+    rrset_cache="64m"
     [[ $mem_gb -ge 8 ]] && msg_cache="512m" && rrset_cache="1024m"
 
     local do_ip6="yes"
@@ -378,7 +381,7 @@ ${iface_ipv6}
     key-cache-slabs: ${threads}
     infra-cache-slabs: ${threads}
     cache-max-ttl: 86400
-    cache-min-ttl: 600
+    cache-min-ttl: 0
     prefetch: yes
     prefetch-key: yes
     outgoing-range: 8192
