@@ -1842,6 +1842,11 @@ server {
         limit_req_log_level  notice;
         limit_conn_log_level notice;
 
+        # 2026-12-08 A/B 实测：不要换成 grpc_pass。CDN xhttp 节点从 proxy_pass 切到
+        # grpc_pass 后 10 分钟出现 11 次 500/502（6 次 POST 500 集中在同一秒、各约 27.7s），
+        # 客户端断断续续；切回 proxy_pass 后 9400+ 请求零报错、最长连接 20 分钟。
+        # CF 会剥掉 Content-Type: application/grpc，但 POST/GET 回源都是 HTTP/2.0，
+        # 所以“HTTP/2 to Origin”是通的，问题不在 CF。没有新证据不要再切 grpc_pass。
         proxy_pass              http://vless_xhttp_backend;
         proxy_http_version      1.1;
         # Fix: "close" disables upstream keepalive reuse; xhttp half-close causes broken-pipe with Connection ""
