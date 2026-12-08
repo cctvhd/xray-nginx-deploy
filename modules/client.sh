@@ -155,7 +155,11 @@ for inb in c['inbounds']:
     #   maxConcurrency 1 让每个流独占一条 TCP，丢包只卡单个流，实测约 12Mbps。
     #   旧注释“直连加 xmux 会断流”已废弃：当时很可能只写了个别 xmux 参数，
     #   其余项失去默认值变成不限制、连接无限复用才断流；五项写全就不会。
-    #   xmux 规则：五项必须写全；hKeepAlivePeriod 是整数，不能写范围；不能与 maxConnections 同用。
+    #   xmux 规则（官方出处：XTLS/Xray-core #4113《XHTTP: Beyond REALITY》）：
+    #   五项必须写全（填任意一项，其他项就不再有默认值）；hKeepAlivePeriod 是整数，
+    #   不能写范围；不能与 maxConnections 同用。测速前设 maxConcurrency 1 也是官方建议。
+    #   Nginx 上限（@xqzr 发现，见 #4113）：每连接最多复用 1 小时、累计最多 1000 个请求，
+    #   故默认值取 hMaxReusableSecs 1800-3000、hMaxRequestTimes 600-900。
     #   A 组（CDN 默认）：maxConcurrency 16-32 / hMaxRequestTimes 600-900 / hMaxReusableSecs 1800-3000。
     #   直连组：maxConcurrency 1，其余四项与 A 组相同。
     read -r XHTTP_EXTRA_CDN_JSON XHTTP_EXTRA_CDN_ENC XHTTP_EXTRA_REALITY_JSON XHTTP_EXTRA_REALITY_ENC < <(python3 -c "
