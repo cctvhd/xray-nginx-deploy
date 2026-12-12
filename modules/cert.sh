@@ -1815,10 +1815,15 @@ request_certificates() {
             ((attempt++))
             log_info "证书申请尝试 ${attempt}/${max_attempts}: *.${root_domain}"
 
+            # 显式指定 ECDSA P-384：certbot 新版默认 P-256 叶子，Apple/Chrome
+            # 2027-03-15 起封锁 P-256 的 CA 密钥且敦促停发 P-256 叶子；
+            # P-384 与 LE 的 YE 中间链同曲线，不受影响。
             if certbot_output=$(certbot certonly \
                 --dns-cloudflare \
                 --dns-cloudflare-credentials "$ini_file" \
                 --dns-cloudflare-propagation-seconds 30 \
+                --key-type ecdsa \
+                --elliptic-curve secp384r1 \
                 -d "${root_domain}" \
                 -d "*.${root_domain}" \
                 --email "admin@${root_domain}" \
@@ -1882,9 +1887,47 @@ request_certificates() {
     show_cert_request_summary
 }
 
+# ── 存量证书曲线迁移：P-256 → P-384 ─────────────────────────
+# Apple/Chrome 2027-03-15 起封锁 P-256 的 CA 密钥，P-256 叶子虽未封但
+# 已被明确敦促停发。把存量 ECDSA 证书的 renewal 配置改到 secp384r1，
+# 下次自动续期即签发 P-384 叶子：无需立即重签、不占 LE 限流额度。
+migrate_renewal_curve_p384() {
+    local conf changed=0
+    for conf in /etc/letsencrypt/renewal/*.conf; do
+        [[ -f "$conf" ]] || continue
+        # RSA 证书不涉及 P-256，跳过（key_type 缺省时新版 certbot 默认 ecdsa）
+        if grep -qE '^[[:space:]]*key_type[[:space:]]*=[[:space:]]*rsa' "$conf"; then
+            continue
+        fi
+        if grep -qE '^[[:space:]]*elliptic_curve[[:space:]]*=[[:space:]]*secp384r1' "$conf"; then
+            continue
+        fi
+        if ! cp -a "$conf" "${conf}.bak-$(date +%Y%m%d%H%M%S)"; then
+            log_warn "renewal 配置备份失败，跳过曲线迁移: $conf"
+            continue
+        fi
+        if grep -qE '^[[:space:]]*elliptic_curve[[:space:]]*=' "$conf"; then
+            sed -i -E 's|^[[:space:]]*elliptic_curve[[:space:]]*=.*|elliptic_curve = secp384r1|' "$conf" || true
+        else
+            sed -i '/^\[renewalparams\]/a elliptic_curve = secp384r1' "$conf" || true
+        fi
+        if grep -qE '^[[:space:]]*elliptic_curve[[:space:]]*=[[:space:]]*secp384r1' "$conf"; then
+            log_info "renewal 曲线已迁移到 P-384（下次续期生效）: $(basename "$conf")"
+            changed=1
+        else
+            log_warn "renewal 曲线迁移未生效，请手动检查: $conf"
+        fi
+    done
+    if [[ "$changed" == "1" ]]; then
+        log_info "存量证书将在下次自动续期时换成 P-384 叶子"
+    fi
+}
+
 # ── 配置自动续期 ─────────────────────────────────────────────
 setup_auto_renew() {
     log_step "配置证书自动续期..."
+
+    migrate_renewal_curve_p384
 
     mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 
