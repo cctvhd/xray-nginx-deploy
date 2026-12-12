@@ -502,6 +502,10 @@ _security_key_append() {
         log_info "该公钥已存在，跳过追加"
         return 0
     fi
+    # 文件末尾缺换行时直接追加会把新钥拼到上一行注释里 (实测发生过)
+    if [[ -s "$key_file" && -n "$(tail -c 1 "$key_file")" ]]; then
+        printf '\n' >> "$key_file"
+    fi
     printf '%s\n' "$key" >> "$key_file"
     log_info "公钥已追加 → ${key_file}"
 }
