@@ -584,7 +584,7 @@ install_base_tools() {
             htop iftop iotop net-tools \
             tar xz-utils gzip unzip \
             nano less openssl dnsutils \
-            cron lsof \
+            cron lsof gnupg python3 \
             >/dev/null 2>&1 || true
         log_info "Debian/Ubuntu 基础工具安装完成"
 
