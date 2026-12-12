@@ -3332,6 +3332,75 @@ _purge_orphan_cf_files() {
     done
 }
 
+
+# ── 域名分配表备份/恢复 ──────────────────────────────────────
+# 只备份 CF 账号 + 域名分配表（.config.tsv / config.txt），不含 state
+# 凭据（UUID/密码/订阅路径在 config.env，不在此列）。重装后恢复此表，
+# 再跑选项 1 即可按表重建；凭据由脚本重新生成。
+_domain_table_dir() {
+    local d="${EDIT_NODES_DATA_DIR:-${STATE_DIR:-/etc/xray-deploy}}"
+    if [[ ! -f "${d}/.config.tsv" && -f "/root/.config.tsv" ]]; then
+        d="/root"
+    fi
+    echo "$d"
+}
+
+backup_domain_table() {
+    local src_dir src dest_dir dest
+    src_dir=$(_domain_table_dir)
+    src="${src_dir}/.config.tsv"
+    if [[ ! -f "$src" ]]; then
+        log_error "未找到域名分配表: ${src}（先用选项 1 配置并按 S 保存）"
+        return 1
+    fi
+    dest_dir="/root/domain-table-backup"
+    mkdir -p "$dest_dir"
+    chmod 700 "$dest_dir"
+    dest="${dest_dir}/config-$(date +%Y%m%d-%H%M%S).tsv"
+    cp -p "$src" "$dest"
+    chmod 600 "$dest"
+    [[ -f "${src_dir}/config.txt" ]] && cp -p "${src_dir}/config.txt" "${dest%.tsv}.txt" && chmod 600 "${dest%.tsv}.txt"
+    log_info "备份完成（仅 CF 账号 + 域名分配表，不含节点凭据）"
+    log_info "  来源: ${src}"
+    log_info "  备份位置: ${dest}"
+    log_warn "  表内含 CF API 令牌，请把该文件复制到本机以外保存（如下载到本地/云盘）"
+}
+
+restore_domain_table() {
+    local dest_dir src dest
+    dest_dir="/root/domain-table-backup"
+    local latest=""
+    latest=$(ls -t "${dest_dir}"/config-*.tsv 2>/dev/null | head -1)
+    echo "  备份目录: ${dest_dir}"
+    [[ -n "$latest" ]] && echo "  最新备份: ${latest}"
+    read -rp "  输入要恢复的备份文件路径 [默认: ${latest:-无}]: " src
+    src="${src:-$latest}"
+    if [[ -z "$src" || ! -f "$src" ]]; then
+        log_error "备份文件不存在: ${src:-（未指定）}"
+        log_info "  请先把备份文件放到 ${dest_dir}/ 下，或输入其完整路径"
+        return 1
+    fi
+    if ! grep -qP "\t" "$src"; then
+        log_error "文件格式不对（不是域名分配表 TSV）: ${src}"
+        return 1
+    fi
+    local target_dir
+    target_dir="${EDIT_NODES_DATA_DIR:-${STATE_DIR:-/etc/xray-deploy}}"
+    mkdir -p "$target_dir"
+    dest="${target_dir}/.config.tsv"
+    if [[ -f "$dest" ]]; then
+        cp -p "$dest" "${dest}.bak-$(date +%Y%m%d%H%M%S)"
+        log_info "现有表已备份为: ${dest}.bak-*"
+    fi
+    cp -p "$src" "$dest"
+    chmod 600 "$dest"
+    [[ -f "${src%.tsv}.txt" ]] && cp -p "${src%.tsv}.txt" "${target_dir}/config.txt" && chmod 600 "${target_dir}/config.txt"
+    log_info "恢复完成（仅 CF 账号 + 域名分配表）"
+    log_info "  来源: ${src}"
+    log_info "  恢复位置: ${dest}"
+    log_info "  下一步: 跑选项 1 配置域名表，按表处理 CF/证书并重建下游"
+}
+
 # ── 模块入口 ─────────────────────────────────────────────────
 run_cert() {
     set +e
@@ -3351,8 +3420,10 @@ run_cert() {
     echo "  1. 配置域名表（填表 → 自动处理新增CF账号/新增域名/补证书，并重建下游）"
     echo "  2. 检查/更新 Certbot 及 DNS 插件"
     echo "  3. 刷新/修复域名协议分配（同样先打开这张表，改完再刷新）"
+    echo "  4. 备份域名分配表（仅 CF 账号+域名分配 → /root/domain-table-backup/）"
+    echo "  5. 恢复域名分配表（从 /root/domain-table-backup/ 恢复到配置表目录）"
     echo ""
-    read -rp "  请选择 [1-3，默认1]: " cert_choice
+    read -rp "  请选择 [1-5，默认1]: " cert_choice
     cert_choice="${cert_choice:-1}"
 
     # ⚠️ 选项 3 **不再直接跑 refresh_domain_assignments**：用户的诉求是
@@ -3366,6 +3437,14 @@ run_cert() {
     case "$cert_choice" in
         2)
             update_certbot_deps
+            return
+            ;;
+        4)
+            backup_domain_table
+            return
+            ;;
+        5)
+            restore_domain_table
             return
             ;;
         3)
