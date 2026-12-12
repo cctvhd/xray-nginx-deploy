@@ -86,7 +86,17 @@ REPO
     # 而不是等生成配置后 nginx -t 才死、根因被吞。
     if ! nginx -V 2>&1 | grep -q -- '--with-stream' || ! id nginx >/dev/null 2>&1; then
         log_error "检测到发行版 nginx（无 stream 模块或无 nginx 用户），与脚本配置不兼容"
-        log_error "多半是 nginx.org 仓库添加失败（网络/gnupg/keyring），请检查后删除 /etc/apt/sources.list.d/nginx.list 再重跑"
+        case "$OS_ID" in
+            ubuntu|debian)
+                log_error "多半是 nginx.org 仓库添加失败（网络/gnupg/keyring），请检查后删除 /etc/apt/sources.list.d/nginx.list 再重跑"
+                ;;
+            fedora)
+                log_error "Fedora 发行版 nginx 的 stream 是动态模块且脚本配置未加载它，此路径暂不支持"
+                ;;
+            *)
+                log_error "多半是 nginx.org 仓库添加失败，请检查 /etc/yum.repos.d/nginx.repo 与网络后重跑"
+                ;;
+        esac
         exit 1
     fi
 
