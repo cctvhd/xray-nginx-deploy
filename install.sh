@@ -3461,15 +3461,16 @@ nginx_install_build_deps() {
     log_step "安装 Nginx 编译依赖..."
     case "$OS_ID" in
         ubuntu|debian)
-            apt-get install -y build-essential libpcre3-dev libssl-dev zlib1g-dev >/dev/null 2>&1 ;;
+            apt-get install -y build-essential libpcre2-dev libssl-dev zlib1g-dev >/dev/null 2>&1 ;;
         centos|rhel|rocky|almalinux|fedora)
-            dnf install -y gcc make pcre-devel openssl-devel zlib-devel >/dev/null 2>&1 ;;
+            dnf install -y gcc make pcre2-devel openssl-devel zlib-devel >/dev/null 2>&1 ;;
     esac
 }
 
 # ── Nginx 编译升级 ─────────────────────────────────────────────
 upgrade_nginx_compiled() {
     local target_ver current_ver configure_args tmp_dir src_dir
+    local openssl_ver openssl_major openssl_minor
     local sbin_path pid_path old_pid waited
 
     # ── 版本检测，已是最新则跳过 ─────────────────────────────────
@@ -3486,6 +3487,19 @@ upgrade_nginx_compiled() {
     configure_args=$(nginx -V 2>&1 | grep -oP '(?<=configure arguments:).*' | sed 's/^ //')
     [[ -z "$configure_args" ]] && { log_error "无法提取 Nginx 编译参数（nginx -V 输出异常）"; exit 1; }
     log_info "原编译参数: ${configure_args}"
+
+    # --with-http_v3_module 需要 OpenSSL 3.5+ 的 QUIC API；Debian 12 /
+    # Ubuntu 24.04 / Alma 9 的 OpenSSL 3.0/3.2 没有，复用原参数
+    # configure 会直接报错。本脚本配置不用 HTTP/3，低版本时剔除该参数。
+    openssl_ver=$(openssl version 2>/dev/null | grep -oP 'OpenSSL \K[0-9]+\.[0-9]+' | head -1)
+    openssl_major=$(echo "$openssl_ver" | cut -d. -f1)
+    openssl_minor=$(echo "$openssl_ver" | cut -d. -f2)
+    if [[ "$openssl_major" =~ ^[0-9]+$ && "$openssl_minor" =~ ^[0-9]+$ ]] \
+        && (( openssl_major < 3 || (openssl_major == 3 && openssl_minor < 5) )) \
+        && [[ "$configure_args" == *"--with-http_v3_module"* ]]; then
+        configure_args=$(echo "$configure_args" | sed 's/--with-http_v3_module//')
+        log_warn "系统 OpenSSL ${openssl_ver} 无 QUIC API，已剔除 --with-http_v3_module（脚本配置不用 HTTP/3）"
+    fi
 
     # 从 configure 参数中提取关键路径
     sbin_path=$(echo "$configure_args" | grep -oP '(?<=--sbin-path=)\S+')
