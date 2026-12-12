@@ -349,30 +349,31 @@ run_firewall_nftables() {
     _saved_udp=$(get_state "FIREWALL_EXTRA_UDP" "")
     [[ -n "$_saved_tcp" ]] && log_info "已保存的额外 TCP 端口: ${_saved_tcp}"
     [[ -n "$_saved_udp" ]] && log_info "已保存的额外 UDP 端口: ${_saved_udp}"
-    read -rp "SSH 端口（多个用空格分隔）[默认: ${ssh_ports}]: " input_ssh
-    ssh_ports="${input_ssh:-$ssh_ports}"
-    if ! _firewall_validate_ports "$ssh_ports"; then
-        log_error "SSH 端口格式无效: ${ssh_ports}"
-        return 1
-    fi
+    local _default_ssh="$ssh_ports"
+    while true; do
+        read -rp "SSH 放行端口（填数字，多个用空格分隔，回车保持默认 ${_default_ssh}）: " input_ssh
+        ssh_ports="${input_ssh:-$_default_ssh}"
+        _firewall_validate_ports "$ssh_ports" && break
+        log_error "SSH 端口格式无效: ${ssh_ports}（应为 1-65535 的数字，多个用空格分隔）"
+    done
 
     read -rp "是否启用 IPv6 双栈规则？[Y/n]: " input_dual
     dual_stack="true"
     [[ "${input_dual,,}" == "n" ]] && dual_stack="false"
 
-    read -rp "额外 TCP 端口（空格分隔，留空保持已保存值${_saved_tcp:+: $_saved_tcp}）: " extra_tcp
-    extra_tcp="${extra_tcp:-$_saved_tcp}"
-    if ! _firewall_validate_ports "$extra_tcp"; then
-        log_error "额外 TCP 端口格式无效: ${extra_tcp}"
-        return 1
-    fi
+    while true; do
+        read -rp "额外 TCP 端口（填数字，空格分隔，回车保持已保存值${_saved_tcp:+: $_saved_tcp}）: " extra_tcp
+        extra_tcp="${extra_tcp:-$_saved_tcp}"
+        _firewall_validate_ports "$extra_tcp" && break
+        log_error "额外 TCP 端口格式无效: ${extra_tcp}（应为 1-65535 的数字）"
+    done
 
-    read -rp "额外 UDP 端口（空格分隔，留空保持已保存值${_saved_udp:+: $_saved_udp}）: " extra_udp
-    extra_udp="${extra_udp:-$_saved_udp}"
-    if ! _firewall_validate_ports "$extra_udp"; then
-        log_error "额外 UDP 端口格式无效: ${extra_udp}"
-        return 1
-    fi
+    while true; do
+        read -rp "额外 UDP 端口（填数字，空格分隔，回车保持已保存值${_saved_udp:+: $_saved_udp}）: " extra_udp
+        extra_udp="${extra_udp:-$_saved_udp}"
+        _firewall_validate_ports "$extra_udp" && break
+        log_error "额外 UDP 端口格式无效: ${extra_udp}（应为 1-65535 的数字）"
+    done
 
     _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack" || return 1
 
