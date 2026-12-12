@@ -14,6 +14,21 @@ _security_ssh_service() {
     fi
 }
 
+# 重启 SSH 使新配置生效。Ubuntu 24.04 默认 ssh.socket 激活：监听端口
+# 由 socket 持有，sshd-socket-generator 在 daemon-reload 时按
+# sshd_config 的 Port/ListenAddress/AddressFamily 重新生成 socket
+# 覆盖。只重启 ssh.service 不会换绑端口，改端口会验证失败回滚；
+# socket 激活时必须 daemon-reload + 重启 ssh.socket。
+_security_restart_ssh() {
+    local service="$1"
+    if systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        systemctl daemon-reload || return 1
+        systemctl restart ssh.socket
+        return $?
+    fi
+    systemctl restart "${service}.service"
+}
+
 _security_sshd_config_test() {
     if command -v sshd >/dev/null 2>&1; then
         sshd -t
@@ -780,7 +795,7 @@ run_security_ssh() {
 
     echo ""
     log_warn "不要关闭当前 SSH 会话。重启后请新开终端测试端口: ${ssh_ports}"
-    read -rp "确认现在重启 ${service}.service？[y/N]: " restart_ssh
+    read -rp "确认现在重启 SSH 服务？[y/N]: " restart_ssh
     if [[ "${restart_ssh,,}" != "y" ]]; then
         log_warn "已写入配置但未重启 SSH，配置尚未生效"
         save_state "SSH_PORTS" "$ssh_ports"
@@ -788,19 +803,19 @@ run_security_ssh() {
         return 0
     fi
 
-    if ! systemctl restart "${service}.service"; then
+    if ! _security_restart_ssh "$service"; then
         log_error "SSH 重启失败"
         _security_restore_security_dropin "$dropin"
         _security_restore_modified_dropins
         _security_restore_crypto_policy
-        systemctl restart "${service}.service" 2>/dev/null || true
+        _security_restart_ssh "$service" 2>/dev/null || true
         return 1
     fi
     if ! _security_ports_listening "$ssh_ports"; then
         _security_restore_security_dropin "$dropin"
         _security_restore_modified_dropins
         _security_restore_crypto_policy
-        systemctl restart "${service}.service" 2>/dev/null || true
+        _security_restart_ssh "$service" 2>/dev/null || true
         return 1
     fi
 
