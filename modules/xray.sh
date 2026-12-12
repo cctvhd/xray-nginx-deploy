@@ -25,6 +25,8 @@ install_xray() {
 
     mkdir -p /var/log/xray
     chmod 755 /var/log/xray
+    # 服务以 xray 用户运行 (官方安装脚本建的账号), 日志目录/文件须归其所有
+    chown xray:xray /var/log/xray 2>/dev/null || true
 }
 
 # ── 配置 Xray systemd 资源限制 ──────────────────────────────
@@ -1862,13 +1864,19 @@ PYEOF
 start_xray() {
     log_step "启动 Xray 服务..."
 
-mkdir -p /var/log/xray
+    mkdir -p /var/log/xray
+    # root 跑 xray run -test 会以 root:600 预创建 error.log, 服务用户 xray
+    # 随后写不了直接启动失败。测试前后都把日志文件归还 xray 用户。
+    touch /var/log/xray/error.log
+    chown xray:xray /var/log/xray /var/log/xray/error.log 2>/dev/null || true
+    chmod 600 /var/log/xray/error.log
     # ⚠️ 用真实路径，不用 generate_xray_config 的 local _conf_path：
     # start_xray 启动活机服务，与测试用 OUT_DIR 隔离无关。
     if ! xray run -test -config /usr/local/etc/xray/config.json; then
         log_error "Xray 配置验证失败"
         exit 1
     fi
+    chown xray:xray /var/log/xray/error.log 2>/dev/null || true
 
     configure_xray_service_limits
     systemctl enable xray
