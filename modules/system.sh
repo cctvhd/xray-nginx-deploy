@@ -897,16 +897,18 @@ upgrade_kernel() {
     fi
 
     # 检查是否已装 kernel-ml，已装则跳过
+    local ml_ver="" newly_installed=0
     if rpm -q kernel-ml >/dev/null 2>&1; then
-        local ml_ver
-        ml_ver=$(rpm -q kernel-ml --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | head -1)
+        ml_ver=$(rpm -q kernel-ml --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1) || true
         log_info "kernel-ml 已安装: ${ml_ver}，跳过重复安装"
     else
         log_info "安装 kernel-ml（mainline，含 BBR3）..."
         dnf --enablerepo=elrepo-kernel install -y kernel-ml >/dev/null 2>&1 \
             || yum --enablerepo=elrepo-kernel install -y kernel-ml >/dev/null 2>&1 \
             || { log_warn "kernel-ml 安装失败，跳过内核升级"; return 0; }
-        log_info "kernel-ml 安装完成"
+        newly_installed=1
+        ml_ver=$(rpm -q kernel-ml --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1) || true
+        log_info "kernel-ml 安装完成: ${ml_ver}"
     fi
 
     # 设置新内核为默认启动项
@@ -929,9 +931,42 @@ upgrade_kernel() {
         log_info "BIOS grub 配置已更新 (/boot/grub2/grub.cfg)"
     fi
 
-    log_warn "内核升级完成，需要重启后生效，重启命令: reboot"
+    # 判断是否真的需要重启：运行内核与默认启动内核一致则无需重启，
+    # 避免已装且已在运行新内核时仍误报"升级完成，需要重启"
+    local running target
+    running=$(uname -r)
+    target=$(grubby --default-kernel 2>/dev/null | sed -n 's|.*/vmlinuz-||p') || target=""
+    if [[ -z "$target" ]]; then
+        target="$ml_ver"
+    fi
+
+    if [[ -n "$target" && "$running" == "$target" ]]; then
+        log_info "当前已运行目标内核 ${running}，无需重启"
+        KERNEL_UPGRADED=0
+        save_state "KERNEL_UPGRADED" "0"
+        return 0
+    fi
+
+    if [[ "$newly_installed" == "1" ]]; then
+        log_warn "内核升级完成: ${running} → ${target:-新内核}，需要重启后生效"
+    else
+        log_warn "目标内核 ${target:-kernel-ml} 已安装但尚未生效（当前运行 ${running}），需要重启后生效"
+    fi
     KERNEL_UPGRADED=1
     save_state "KERNEL_UPGRADED" "1"
+
+    if [[ -t 0 ]]; then
+        local ans=""
+        read -rp "是否现在重启系统？[y/N]: " ans || ans=""
+        if [[ "$ans" =~ ^[Yy]$ ]]; then
+            log_warn "正在重启系统..."
+            reboot
+        else
+            log_info "已跳过重启，请稍后手动执行 reboot 使新内核生效"
+        fi
+    else
+        log_warn "请手动执行 reboot 使新内核生效"
+    fi
 }
 
 load_kernel_modules() {
