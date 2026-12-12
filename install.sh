@@ -1424,6 +1424,8 @@ load_module() {
 
     # 本地 git 仓库模块始终优先于缓存（git pull 后立即生效，不做 mtime 猜测）
     if [[ -f "$local_path" ]]; then
+        mkdir -p "$LOCAL_MODULES_DIR"
+        chmod 700 "$LOCAL_MODULES_DIR"
         cp "$local_path" "$cached_path"
         chmod 600 "$cached_path"
     fi
