@@ -22,6 +22,16 @@ _crowdsec_os_family() {
     fi
 }
 
+# bouncer 包名按发行版分: Debian/Ubuntu 官方包无 -nftables 后缀
+# (nftables 是 yaml 里的 mode); RHEL/packagecloud 才带后缀。
+_crowdsec_bouncer_pkg() {
+    if [[ "$(_crowdsec_os_family)" == "debian" ]]; then
+        echo "crowdsec-firewall-bouncer"
+    else
+        echo "crowdsec-firewall-bouncer-nftables"
+    fi
+}
+
 _crowdsec_pkg_installed() {
     local pkg="$1"
     if command -v dpkg-query >/dev/null 2>&1; then
@@ -51,7 +61,7 @@ _crowdsec_install_pkg() {
 _crowdsec_update_pkgs() {
     if command -v apt-get >/dev/null 2>&1; then
         apt-get update -qq >/dev/null 2>&1 || true
-        apt-get install --only-upgrade -y crowdsec crowdsec-firewall-bouncer-nftables || true
+        apt-get install --only-upgrade -y crowdsec "$(_crowdsec_bouncer_pkg)" || true
     elif command -v dnf >/dev/null 2>&1; then
         dnf upgrade -y crowdsec crowdsec-firewall-bouncer-nftables || true
     elif command -v yum >/dev/null 2>&1; then
@@ -71,7 +81,16 @@ _crowdsec_ensure_repo() {
     case "$family" in
         debian)
             repo_file="/etc/apt/sources.list.d/crowdsec_crowdsec.list"
-            if [[ -f "$repo_file" ]] || grep -Rqs "packagecloud.io/crowdsec/crowdsec" /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
+            # Debian 13 起发行版自带 crowdsec + bouncer; packagecloud 未必有
+            # 对应 codename 的仓库 (trixie 无 Release 文件, 加了反而污染 apt)。
+            # 发行版源已有候选就用发行版包, 并清掉已加的坏 packagecloud 源。
+            if apt-cache policy crowdsec 2>/dev/null | grep -q "Candidate: [0-9]"; then
+                if [[ -f "$repo_file" ]]; then
+                    rm -f "$repo_file"
+                    log_info "已移除 packagecloud 源 (发行版自带 CrowdSec, 避免坏源污染 apt)"
+                fi
+                log_info "使用发行版自带 CrowdSec 包"
+            elif [[ -f "$repo_file" ]] || grep -Rqs "packagecloud.io/crowdsec/crowdsec" /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
                 log_info "CrowdSec apt 仓库已存在"
             else
                 log_step "添加 CrowdSec apt 仓库..."
@@ -304,15 +323,28 @@ run_crowdsec_install_config() {
         _crowdsec_install_pkg "crowdsec"
     fi
 
-    if _crowdsec_pkg_installed "crowdsec-firewall-bouncer-nftables"; then
-        log_info "CrowdSec nftables bouncer 已安装"
+    local bouncer_pkg
+    bouncer_pkg=$(_crowdsec_bouncer_pkg)
+    if _crowdsec_pkg_installed "$bouncer_pkg"; then
+        log_info "CrowdSec nftables bouncer 已安装 (${bouncer_pkg})"
     else
-        _crowdsec_install_pkg "crowdsec-firewall-bouncer-nftables"
+        if ! _crowdsec_install_pkg "$bouncer_pkg"; then
+            log_error "CrowdSec bouncer 安装失败 (${bouncer_pkg})，未完成封禁执行层"
+            return 1
+        fi
     fi
 
     systemctl enable --now crowdsec
-    _crowdsec_configure_bouncer
+    if ! _crowdsec_configure_bouncer; then
+        log_error "CrowdSec bouncer 配置失败，未完成封禁执行层"
+        return 1
+    fi
     systemctl enable --now crowdsec-firewall-bouncer
+    if ! systemctl is-active --quiet crowdsec-firewall-bouncer; then
+        log_error "crowdsec-firewall-bouncer 未运行，封禁不会生效"
+        journalctl -u crowdsec-firewall-bouncer --no-pager -n 20 >&2 || true
+        return 1
+    fi
     _crowdsec_install_collections
     _crowdsec_configure_nginx_acquis_interactive
     systemctl restart crowdsec
@@ -328,7 +360,7 @@ run_crowdsec_install_config() {
 run_crowdsec_update() {
     log_step "========== CrowdSec 更新 =========="
 
-    if ! _crowdsec_pkg_installed "crowdsec" || ! _crowdsec_pkg_installed "crowdsec-firewall-bouncer-nftables"; then
+    if ! _crowdsec_pkg_installed "crowdsec" || ! _crowdsec_pkg_installed "$(_crowdsec_bouncer_pkg)"; then
         log_warn "CrowdSec 或 nftables bouncer 未安装，转入安装/配置流程"
         run_crowdsec_install_config
         return
