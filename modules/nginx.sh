@@ -1742,6 +1742,13 @@ generate_servers_conf() {
     # 被整体重写，手工往 vhost 里加 location 一定会被抹掉（当年 DoH 入口被从
     # servers.conf 里拎出来独立成文件，正是因为它扛不住重写；共用落点的解法
     # 不是绕开重写，而是让重写本身产出正确的注入）。
+    # zone=doh 定义 (conf.d/doh.conf) 与 /var/log/nginx-doh 必须先于本文件
+    # 的 include 存在, 否则 nginx -t 报 zero size shared memory zone "doh"
+    # 或日志目录缺失。ensure_doh_conf 以前只在部分调用路径上被调 (run_nginx /
+    # sync 热更新路径漏调), 现在收口到这里: 凡生成 servers.conf 必先确保。
+    if [[ -n "$(get_state 'DOH_DOMAIN' '')" && -z "${_ENSURE_DOH_RUNNING:-}" ]]; then
+        _ENSURE_DOH_RUNNING=1 ensure_doh_conf || log_warn "ensure_doh_conf 失败, DoH 入口可能不完整"
+    fi
     local _doh_domain _doh_mode _doh_inc=""
     _doh_domain=$(get_state 'DOH_DOMAIN' '')
     _doh_mode=$(_doh_target_mode "$_doh_domain")
