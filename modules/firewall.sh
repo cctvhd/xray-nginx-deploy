@@ -336,7 +336,19 @@ run_firewall_nftables() {
 
     echo ""
     log_info "nftables 配置文件: ${config}"
+    log_info "默认放行（无需填写，模板固定写入）: TCP 80, 443 / UDP 443"
     log_info "SSH 放行端口: ${ssh_ports}"
+    if command -v nft >/dev/null 2>&1 && nft list chain inet filter input >/dev/null 2>&1; then
+        log_info "当前已放行端口（live 规则）:"
+        nft list chain inet filter input 2>/dev/null | grep -E "dport.*accept" | sed "s/^[[:space:]]*/    /"
+    else
+        log_info "当前无 live nftables input 规则（尚未配置）"
+    fi
+    local _saved_tcp _saved_udp
+    _saved_tcp=$(get_state "FIREWALL_EXTRA_TCP" "")
+    _saved_udp=$(get_state "FIREWALL_EXTRA_UDP" "")
+    [[ -n "$_saved_tcp" ]] && log_info "已保存的额外 TCP 端口: ${_saved_tcp}"
+    [[ -n "$_saved_udp" ]] && log_info "已保存的额外 UDP 端口: ${_saved_udp}"
     read -rp "SSH 端口（多个用空格分隔）[默认: ${ssh_ports}]: " input_ssh
     ssh_ports="${input_ssh:-$ssh_ports}"
     if ! _firewall_validate_ports "$ssh_ports"; then
@@ -348,13 +360,15 @@ run_firewall_nftables() {
     dual_stack="true"
     [[ "${input_dual,,}" == "n" ]] && dual_stack="false"
 
-    read -rp "额外 TCP 端口（空格分隔，留空跳过）: " extra_tcp
+    read -rp "额外 TCP 端口（空格分隔，留空保持已保存值${_saved_tcp:+: $_saved_tcp}）: " extra_tcp
+    extra_tcp="${extra_tcp:-$_saved_tcp}"
     if ! _firewall_validate_ports "$extra_tcp"; then
         log_error "额外 TCP 端口格式无效: ${extra_tcp}"
         return 1
     fi
 
-    read -rp "额外 UDP 端口（空格分隔，留空跳过）: " extra_udp
+    read -rp "额外 UDP 端口（空格分隔，留空保持已保存值${_saved_udp:+: $_saved_udp}）: " extra_udp
+    extra_udp="${extra_udp:-$_saved_udp}"
     if ! _firewall_validate_ports "$extra_udp"; then
         log_error "额外 UDP 端口格式无效: ${extra_udp}"
         return 1
