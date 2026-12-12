@@ -80,6 +80,16 @@ REPO
         exit 1
     fi
 
+    # 校验装到的是 nginx.org 版：仓库添加失败时 apt 会静默回落发行版
+    # nginx（www-data 用户、stream 是未加载的动态模块），与本脚本生成的
+    # 配置（user nginx; + stream{}）不兼容。必须在这里大声失败，
+    # 而不是等生成配置后 nginx -t 才死、根因被吞。
+    if ! nginx -V 2>&1 | grep -q -- '--with-stream' || ! id nginx >/dev/null 2>&1; then
+        log_error "检测到发行版 nginx（无 stream 模块或无 nginx 用户），与脚本配置不兼容"
+        log_error "多半是 nginx.org 仓库添加失败（网络/gnupg/keyring），请检查后删除 /etc/apt/sources.list.d/nginx.list 再重跑"
+        exit 1
+    fi
+
     local nginx_ver
     nginx_ver=$(nginx -v 2>&1 | grep -oP '[\d.]+' | head -1)
     log_info "Nginx 安装成功: v${nginx_ver}"
