@@ -446,6 +446,14 @@ optimize_sysctl() {
         netdev_budget=600
         netdev_budget_usecs=8000
     fi
+    # 部分内核 (实测 Debian 13 的 6.12) 拒绝 <8000 的 netdev_budget_usecs
+    # (写入报 Invalid argument, sysctl -p 静默跳过, 设计值与 live 不一致)。
+    # 先探写设计值, 被拒则回退 8000 并喊出来, 不留静默偏差。
+    if ! sysctl -w "net.core.netdev_budget_usecs=${netdev_budget_usecs}" >/dev/null 2>&1; then
+        log_warn "内核拒绝 netdev_budget_usecs=${netdev_budget_usecs}，回退 8000"
+        netdev_budget_usecs=8000
+        sysctl -w "net.core.netdev_budget_usecs=8000" >/dev/null 2>&1 || true
+    fi
 
     local sysctl_conf="/etc/sysctl.d/99-xray-optimize.conf"
     cat > "$sysctl_conf" << CONF
