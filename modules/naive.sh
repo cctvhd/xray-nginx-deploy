@@ -279,41 +279,69 @@ install_naive() {
     fp_module=$(_get_forwardproxy_module)
     log_info "forwardproxy module: ${fp_module}"
 
-    log_info "开始编译 Caddy + forwardproxy（首次编译需下载依赖，约需 3-10 分钟，请勿中断）..."
-    log_warn "编译期间请勿按 Ctrl+C 或关闭 SSH 连接"
+    log_info "开始编译 Caddy + forwardproxy（首次编译需下载依赖，约需 3-10 分钟）..."
+    log_info "编译在后台脱离 SSH 会话运行：断线/Ctrl+C 不中断，重进本菜单自动续接"
 
-    local build_tmpdir build_log
-    build_tmpdir=$(mktemp -d)
+    # 固定构建目录（非 mktemp）：SSH 断开后重进能找到正在跑/已完成的编译，
+    # 不必从头重编。状态文件记录退出码，pid 文件判断是否还在跑。
+    local build_tmpdir build_log build_status build_pid_file
+    build_tmpdir="/var/lib/xray-deploy/naive-build"
     build_log="${build_tmpdir}/build.log"
+    build_status="${build_tmpdir}/build.status"
+    build_pid_file="${build_tmpdir}/build.pid"
+    mkdir -p "$build_tmpdir"
 
-    log_info "编译命令: xcaddy build --with ${fp_module}=github.com/klzgrad/forwardproxy@naive --output ${build_tmpdir}/caddy"
+    local build_running=0
+    if [[ -f "$build_pid_file" ]] && kill -0 "$(cat "$build_pid_file" 2>/dev/null)" 2>/dev/null; then
+        build_running=1
+    fi
 
-    # setsid 将编译进程从终端会话脱离，防止 SSH 断开或 Ctrl+C 中断编译
-    # 同时 trap SIGINT 阻止信号传递给子进程
-    # nice -n 10：1 核机器上编译别占满 CPU，让 nginx/xray 等服务还能跑。
-    trap '' INT
-    setsid nice -n 10 xcaddy build \
-            --with "${fp_module}=github.com/klzgrad/forwardproxy@naive" \
-            --output "${build_tmpdir}/caddy" 2>&1 | tee "${build_log}" &
-    local build_pid=$!
-    wait "$build_pid"
-    local build_rc=$?
+    if [[ $build_running -eq 1 ]]; then
+        log_info "检测到后台编译正在运行 (pid $(cat "$build_pid_file"))，等待其完成（Ctrl+C 仅退出等待，编译继续）"
+    elif [[ -f "$build_status" && "$(cat "$build_status" 2>/dev/null)" == "0" && -x "${build_tmpdir}/caddy" ]]; then
+        log_info "检测到上次后台编译已完成，直接复用产物，跳过编译"
+    else
+        rm -f "$build_status" "${build_tmpdir}/caddy"
+        log_info "编译命令: xcaddy build --with ${fp_module}=github.com/klzgrad/forwardproxy@naive --output ${build_tmpdir}/caddy"
+        # setsid+nohup 脱离终端会话；nice -n 10 让服务在 1 核机器上还能跑。
+        # 退出码写入状态文件，供断线重连后判断结果。
+        setsid nohup nice -n 10 bash -c \
+            "xcaddy build --with '${fp_module}=github.com/klzgrad/forwardproxy@naive' --output '${build_tmpdir}/caddy' > '${build_log}' 2>&1; echo \$? > '${build_status}'" \
+            >/dev/null 2>&1 &
+        echo $! > "$build_pid_file"
+        log_info "后台编译已启动 (pid $!)，日志: ${build_log}"
+    fi
+
+    # 等待完成：轮询状态文件；Ctrl+C 只退出等待，不杀后台编译
+    local build_rc=""
+    trap 'log_warn "已退出等待，后台编译继续运行；重进 Naive 菜单自动续接"; trap - INT; return 130' INT
+    while [[ ! -f "$build_status" ]]; do
+        if [[ -f "$build_pid_file" ]] && ! kill -0 "$(cat "$build_pid_file" 2>/dev/null)" 2>/dev/null; then
+            sleep 2
+            [[ -f "$build_status" ]] && break
+            log_error "后台编译进程已消失且无状态文件，查看日志: ${build_log}"
+            tail -20 "${build_log}" >&2 || true
+            trap - INT
+            return 1
+        fi
+        sleep 5
+    done
     trap - INT
+    build_rc=$(cat "$build_status" 2>/dev/null || echo 1)
 
-    if [[ $build_rc -ne 0 ]]; then
+    if [[ "$build_rc" != "0" ]]; then
         log_error "xcaddy 编译失败（exit=${build_rc}）"
         log_error "编译日志末尾："
         tail -20 "${build_log}" >&2 || true
-        # 检查内存，给出提示
         local avail_mb
         avail_mb=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
         if (( avail_mb < 512 )); then
             log_warn "可用内存仅 ${avail_mb}MB，Go 编译建议至少 1GB 可用内存"
             log_warn "可先释放内存或增加 swap 后重试：fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile"
         fi
-        rm -rf "$build_tmpdir"
-        exit 1
+        return 1
     fi
+    log_info "编译完成，日志: ${build_log}"
 
     # ── 5. 验证编译产物 ────────────────────────────────────
     local modules_out
@@ -331,20 +359,20 @@ install_naive() {
     if ! echo "$modules_out" | grep -qiE 'forward.?proxy'; then
         log_error "编译验证失败: caddy list-modules 未包含 forward_proxy / forwardproxy"
         log_error "请检查 klzgrad/forwardproxy naive 分支是否兼容当前 Caddy 版本"
-        rm -rf "$build_tmpdir"
+        rm -f "$build_status" "$build_pid_file"  # 保留构建日志供排查
         exit 1
     fi
 
     # Use copy-then-rename to avoid "Text file busy" when caddy-naive is running
     if ! cp "${build_tmpdir}/caddy" /usr/local/bin/caddy-naive.new; then
         log_error "安装 caddy-naive 失败: 无法复制到 /usr/local/bin/"
-        rm -rf "$build_tmpdir"
+        rm -f "$build_status" "$build_pid_file"  # 保留构建日志供排查
         set +x
         exit 1
     fi
     chmod +x /usr/local/bin/caddy-naive.new
     mv -f /usr/local/bin/caddy-naive.new /usr/local/bin/caddy-naive
-    rm -rf "$build_tmpdir"
+    rm -f "$build_status" "$build_pid_file"
 
     # SELinux: 标记 Caddy 二进制为普通 bin_t（AlmaLinux/CentOS 12/SuSE 等加固环境）
     if command -v semanage &>/dev/null; then
