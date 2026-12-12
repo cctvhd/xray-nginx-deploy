@@ -687,12 +687,16 @@ run_security_ssh() {
             ;;
     esac
 
-    read -rp "ClientAliveInterval 秒数 [默认: ${current_alive_interval:-60}]: " alive_interval
-    alive_interval="${alive_interval:-${current_alive_interval:-60}}"
-    if ! [[ "$alive_interval" =~ ^[0-9]+$ ]] || (( alive_interval < 30 )); then
-        log_error "ClientAliveInterval 必须是 >= 30 的数字"
-        return 1
-    fi
+    # 0 = 禁用服务端保活探测（sshd 默认）。多 WAN/NAT 环境下空闲映射过期后
+    # 探测无回应会被误判客户端死亡而断线，故 0 必须可选；非 0 时至少 30。
+    while true; do
+        read -rp "ClientAliveInterval 秒数（0=禁用探测）[默认: ${current_alive_interval:-0}]: " alive_interval
+        alive_interval="${alive_interval:-${current_alive_interval:-0}}"
+        if [[ "$alive_interval" =~ ^[0-9]+$ ]] && (( alive_interval == 0 || alive_interval >= 30 )); then
+            break
+        fi
+        log_error "ClientAliveInterval 必须是 0（禁用）或 >= 30 的数字，请重新输入"
+    done
 
     echo ""
     echo "SSH 加密算法模式:"
