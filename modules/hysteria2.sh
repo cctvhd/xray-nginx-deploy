@@ -385,6 +385,20 @@ configure_hysteria2() {
         log_info "QUIC 窗口: 由 Hysteria2 自行管理"
     fi
 
+
+# obfs 密码与认证口令是两个独立字段 (官方文档: obfs.<type>.password
+# "a strong password of your choice", 与 auth 无绑定)。给用户独立设置入口:
+# 回车保持现值 (无现值则用认证口令), 输入 r 随机生成独立密码, 或直接输入。
+_collect_obfs_password() {
+    local _cur="$1" _input
+    _read_hysteria2 "混淆密码 [回车保持现值，r=随机生成独立密码，或直接输入]: " _input
+    case "${_input}" in
+        "") echo "${_cur}" ;;
+        r|R) openssl rand -hex 16 ;;
+        *) echo "${_input}" ;;
+    esac
+}
+
     # ── 7. 伪装模式（不使用 / ECH / 混淆，四选一，互斥）───────
     # ECH 与 obfs 是互斥的替代方案而非可叠加的开关：obfs 已把整包
     # 混淆成无特征随机字节，SNI 本就不出现在明文里，再叠 ECH 零收益
@@ -475,6 +489,7 @@ configure_hysteria2() {
         obfs_status="true"
         obfs_type="salamander"
         obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
+        obfs_pass="$(_collect_obfs_password "${obfs_pass}")"
         if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
             log_info "混淆: salamander (密码=认证口令，未设独立混淆密码)"
         else
@@ -488,6 +503,7 @@ configure_hysteria2() {
         obfs_status="true"
         obfs_type="gecko"
         obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
+        obfs_pass="$(_collect_obfs_password "${obfs_pass}")"
         if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
             log_info "混淆: gecko (实验性，密码=认证口令，未设独立混淆密码)"
         else
