@@ -391,20 +391,21 @@ _probe_vless_spider_x() {
 
 # ── 地区公共站表（**唯一来源**）────────────────────────────────
 # stdout 每行：<站(不含 :443)>|<人类可读标签>|<该站对应的 serverNames（空格分隔）>
-# region ∈ na|eu|as。交互选站（_reality_pick_target_list）与非交互默认
+# region ∈ na|eu|as。
+# 注: solanolibrary.com 已移除 (2026-12-13 实测 VPS 侧 TCP 连不上其 443,
+# Reality dest 不可达导致 vless-reality 不可用; 站点本身支持 TLS1.3/X25519)。交互选站（_reality_pick_target_list）与非交互默认
 # （_reality_reset_public_params）都读这里 —— 两处各写一份表必然漂移。
 # ⚠️ stdout 回传数据，函数内不得调 log_*（见 cert.sh resolve_edit_nodes_script 的说明）。
 _reality_region_stations() {
     case "${1:-}" in
         na)
             printf '%s\n' \
-                'solanolibrary.com|洛杉矶公共图书馆|solanolibrary.com openclaw.ai www.lapl.org www.siliconvalley.com www.oxy.edu business.ca.gov film.ca.gov' \
-                'www.siliconvalley.com|硅谷媒体|www.siliconvalley.com solanolibrary.com www.oxy.edu business.ca.gov openclaw.ai film.ca.gov' \
-                'business.ca.gov|加州政府|business.ca.gov film.ca.gov solanolibrary.com www.oxy.edu openclaw.ai' \
-                'openclaw.ai|AI 平台|openclaw.ai solanolibrary.com www.lapl.org www.siliconvalley.com www.oxy.edu' \
-                'www.oxy.edu|奥克西登特学院|www.oxy.edu solanolibrary.com openclaw.ai business.ca.gov film.ca.gov' \
-                'film.ca.gov|加州电影委员会|film.ca.gov business.ca.gov solanolibrary.com openclaw.ai www.oxy.edu' \
-                'www.lapl.org|洛杉矶公共图书馆官网|www.lapl.org solanolibrary.com openclaw.ai www.siliconvalley.com www.oxy.edu'
+                'www.siliconvalley.com|硅谷媒体|www.siliconvalley.com www.oxy.edu business.ca.gov openclaw.ai film.ca.gov' \
+                'business.ca.gov|加州政府|business.ca.gov film.ca.gov www.oxy.edu openclaw.ai' \
+                'openclaw.ai|AI 平台|openclaw.ai www.lapl.org www.siliconvalley.com www.oxy.edu' \
+                'www.oxy.edu|奥克西登特学院|www.oxy.edu openclaw.ai business.ca.gov film.ca.gov' \
+                'film.ca.gov|加州电影委员会|film.ca.gov business.ca.gov openclaw.ai www.oxy.edu' \
+                'www.lapl.org|洛杉矶公共图书馆官网|www.lapl.org openclaw.ai www.siliconvalley.com www.oxy.edu'
             ;;
         eu)
             printf '%s\n' \
