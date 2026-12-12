@@ -2596,6 +2596,21 @@ do_conf_singbox() {
     done_return
 }
 
+
+# 协议参数变更后同步订阅: 订阅文件是静态生成的, 不重建则客户端拿到旧参数
+# (如 obfs 密码改了订阅里还是旧的)。仅在订阅已存在时重建。
+_rebuild_subscription_if_exists() {
+    [[ -n "$(get_state "SUBSCRIPTION_PATH" "")" ]] || return 0
+    load_module sync
+    sync_before_client_links
+    load_module client
+    if run_client; then
+        log_info "客户端订阅已同步重建"
+    else
+        log_warn "订阅重建失败，请手动运行主菜单 a 生成客户端链接"
+    fi
+}
+
 do_conf_hysteria2() {
     if [[ "$(get_step INST_HYSTERIA2)" != "1" ]] && ! command -v hysteria &>/dev/null; then
         log_warn "请先完成步骤 8（安装 Hysteria2）"
@@ -2627,6 +2642,7 @@ do_conf_hysteria2() {
 
     # 伪装类型可能变了，nginx 的 Hy2 域站点要跟着变（同一份设置），重建 nginx。
     sync_refresh_nginx_routes "Hysteria2"
+    _rebuild_subscription_if_exists
 
     done_return
 }
