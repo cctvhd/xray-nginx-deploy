@@ -679,7 +679,17 @@ run_unbound() {
                 ;;
         esac
     else
-        collect_unbound_stack_mode
+        # 安装顺序: 域名尚未配置时只做安装+基础配置 (自动检测网络栈, 不提问),
+        # 自有域名 local-zone 待域名表完成 (主菜单 5) 后由级联自动刷新写入;
+        # 不在域名为空时走完整配置流程并报一串"无域名"警告。
+        if [[ -z "$(get_state "DIRECT_DOMAINS" "")" && -z "$(get_state "CDN_DOMAINS" "")" && -z "$(get_state "ALL_DOMAINS" "")" ]]; then
+            log_info "域名尚未配置：本次只安装 Unbound 并生成基础配置"
+            log_info "自有域名本地解析将在域名表配置完成（主菜单 5）后自动刷新写入"
+            HW_DUAL_STACK=$(detect_unbound_stack_mode)
+            log_info "Unbound 网络栈模式（自动检测）: ${HW_DUAL_STACK}"
+        else
+            collect_unbound_stack_mode
+        fi
         collect_unbound_service_name
         install_unbound
         disable_systemd_resolved
