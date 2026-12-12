@@ -138,6 +138,9 @@ install_certbot_system() {
             $PKG_INSTALL certbot python3-certbot-dns-cloudflare -y >/dev/null 2>&1
             ;;
         ubuntu|debian)
+            # 单独跑证书菜单时 apt lists 可能为空，先 update 再装，
+            # 否则系统包与 pip 回退会双双静默失败（PKG_UPDATE 从未被执行）
+            apt-get update -qq >/dev/null 2>&1 || true
             $PKG_INSTALL certbot python3-certbot-dns-cloudflare -y >/dev/null 2>&1
             ;;
         *)
@@ -157,6 +160,7 @@ install_certbot_pip() {
 
     case "$OS_ID" in
         ubuntu|debian)
+            apt-get update -qq >/dev/null 2>&1 || true
             $PKG_INSTALL python3-pip python3-venv -y >/dev/null 2>&1
             pip3 install certbot certbot-dns-cloudflare \
                 --break-system-packages >/dev/null 2>&1 || \
