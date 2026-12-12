@@ -23,7 +23,14 @@ is_ipv6_preferred() {
 # ============================================================
 
 BASE_URL="https://raw.githubusercontent.com/cctvhd/xray-nginx-deploy/main"
-MODULES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/modules"
+# curl 模式下 BASH_SOURCE 是 /dev/fd/63 之类 (甚至为空), dirname 会算出
+# 当前目录, 若恰在仓库目录里运行就会误判成本地 git 模式去 cp 本地模块。
+# 只有 BASH_SOURCE 是真实文件时才认本地 modules 目录。
+if [[ -f "${BASH_SOURCE[0]:-}" ]]; then
+    MODULES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/modules"
+else
+    MODULES_DIR="/nonexistent-curl-mode/modules"
+fi
 # 用 :- 默认赋值而非无条件覆写：测试/嵌入 harness 可在 source 前 export
 # STATE_DIR/STATE_FILE 指向临时路径（真隔离）；正常运行未导出时落到默认路径。
 : "${STATE_DIR:=/etc/xray-deploy}"
