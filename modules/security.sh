@@ -393,17 +393,7 @@ _security_restore_security_dropin() {
 }
 
 _security_apply_crypto_policy() {
-    local policy="$1"
-    command -v update-crypto-policies >/dev/null 2>&1 || return 1
-    local current
-    current=$(update-crypto-policies --show 2>/dev/null | tr -d '[:space:]' || true)
-    SECURITY_CRYPTO_POLICY_BACKUP="${current:-}"
-    if update-crypto-policies --set "$policy" >/dev/null 2>&1; then
-        log_info "已设置系统 crypto-policy: ${policy}（原: ${current:-unknown}）"
-        return 0
-    fi
-    log_warn "update-crypto-policies --set ${policy} 执行失败，将使用显式算法配置"
-    SECURITY_CRYPTO_POLICY_BACKUP=""
+    # 不再修改系统全局 crypto-policy；modern 算法在 drop-in 里显式写
     return 1
 }
 
@@ -593,6 +583,18 @@ _security_add_authorized_key_interactive() {
     _security_key_append "$key_file" "$key"
 }
 
+
+_security_rollback_all() {
+    local dropin="$1" service="$2"
+    _security_restore_security_dropin "$dropin"
+    _security_restore_modified_dropins
+    if [[ -n "${SECURITY_MAIN_CONF_BACKUP:-}" && -f "$SECURITY_MAIN_CONF_BACKUP" ]]; then
+        cp -f "$SECURITY_MAIN_CONF_BACKUP" /etc/ssh/sshd_config
+    fi
+    _security_restore_crypto_policy
+    _security_restart_ssh "$service" 2>/dev/null || true
+}
+
 run_security_ssh() {
     log_step "========== SSH 登录安全检查与加固 =========="
 
@@ -654,6 +656,27 @@ run_security_ssh() {
         3) root_login="${current_root_login:-prohibit-password}" ;;
         *) root_login="prohibit-password" ;;
     esac
+
+    if [[ "$root_login" == "no" ]]; then
+        local _has_admin=0 _u _home
+        while IFS=: read -r _u _ _uid _ _home _; do
+            [[ "$_u" == "root" || "$_uid" -lt 1000 ]] && continue
+            id -nG "$_u" 2>/dev/null | grep -qwE 'sudo|wheel' || continue
+            if [[ -f "${_home}/.ssh/authorized_keys" ]] && ssh-keygen -lf "${_home}/.ssh/authorized_keys" >/dev/null 2>&1; then
+                _has_admin=1; break
+            fi
+        done < /etc/passwd
+        if [[ $_has_admin -eq 0 ]]; then
+            log_error "root_login=no 但没有可用的非 root 管理员（需 sudo/wheel 组 + 可解析的 authorized_keys），拒绝继续"
+            return 1
+        fi
+    fi
+    if [[ "$(stat -c %a /root/.ssh 2>/dev/null)" != "700" ]] || \
+       [[ "$(stat -c %a /root/.ssh/authorized_keys 2>/dev/null)" != "600" ]] || \
+       [[ "$(stat -c %U /root/.ssh/authorized_keys 2>/dev/null)" != "root" ]]; then
+        log_error "/root/.ssh 权限不正确（需目录 700、authorized_keys 600 属主 root），请先修复"
+        return 1
+    fi
 
     echo ""
     echo "SSH 转发设置:"
@@ -723,6 +746,13 @@ run_security_ssh() {
     fi
     mkdir -p "$dropin_dir"
     _security_ensure_dropin_include
+    if grep -qE '^[[:space:]]*(Port|ListenAddress)[[:space:]]' /etc/ssh/sshd_config 2>/dev/null; then
+        SECURITY_MAIN_CONF_BACKUP="/etc/ssh/sshd_config.bak.$(date +%Y%m%d%H%M%S)"
+        cp -f /etc/ssh/sshd_config "$SECURITY_MAIN_CONF_BACKUP"
+        log_warn "主配置存在未注释的 Port/ListenAddress（会与 drop-in 叠加），已备份并注释:"
+        grep -nE '^[[:space:]]*(Port|ListenAddress)[[:space:]]' /etc/ssh/sshd_config
+        sed -i -E 's/^([[:space:]]*(Port|ListenAddress)[[:space:]])/# xray-deploy commented: \1/' /etc/ssh/sshd_config
+    fi
 
     conflicts=$(_security_dropin_conflicts "$dropin")
     if [[ -n "$conflicts" ]]; then
@@ -773,7 +803,11 @@ run_security_ssh() {
         echo "PrintLastLog yes"
         echo "Banner none"
         if [[ "$crypto_mode" == "modern" ]]; then
-            echo "KexAlgorithms curve25519-sha256,diffie-hellman-group16-sha512"
+            local _kex="curve25519-sha256,diffie-hellman-group16-sha512" _supported
+            _supported=$(ssh -Q kex 2>/dev/null || true)
+            grep -qx "sntrup761x25519-sha512@openssh.com" <<<"$_supported" && _kex="sntrup761x25519-sha512@openssh.com,${_kex}"
+            grep -qx "mlkem768x25519-sha256" <<<"$_supported" && _kex="mlkem768x25519-sha256,${_kex}"
+            echo "KexAlgorithms ${_kex}"
             echo "Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com"
             echo "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com"
         fi
@@ -805,10 +839,20 @@ run_security_ssh() {
     log_warn "不要关闭当前 SSH 会话。重启后请新开终端测试端口: ${ssh_ports}"
     read -rp "确认现在重启 SSH 服务？[y/N]: " restart_ssh
     if [[ "${restart_ssh,,}" != "y" ]]; then
-        log_warn "已写入配置但未重启 SSH，配置尚未生效"
-        save_state "SSH_PORTS" "$ssh_ports"
+        log_warn "未重启 SSH，回滚所有改动（不留未验证配置）"
+        _security_rollback_all "$dropin" "$service"
         save_state "CONF_SECURITY_SSH" "0"
         return 0
+    fi
+
+    # 防火墙已启用且端口变化：重启 ssh 前先放行新端口（新旧并存，确认后移除旧）
+    local _fw_old_ports=""
+    if [[ "$(get_state CONF_FIREWALL 0)" == "1" && "$ssh_ports" != "$current_ports" ]]; then
+        _fw_old_ports=$(get_state "FIREWALL_SSH_PORTS" "")
+        local _merged
+        _merged=$(echo "$_fw_old_ports $ssh_ports" | tr ' ' '\n' | sort -nu | tr '\n' ' ' | sed 's/ $//')
+        save_state "FIREWALL_SSH_PORTS" "$_merged"
+        load_module firewall 2>/dev/null && firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动放行新 SSH 端口"
     fi
 
     if ! _security_restart_ssh "$service"; then
@@ -825,6 +869,24 @@ run_security_ssh() {
         _security_restore_crypto_policy
         _security_restart_ssh "$service" 2>/dev/null || true
         return 1
+    fi
+
+    trap '_security_rollback_all "$dropin" "$service" >/dev/null 2>&1; exit 129' HUP
+    echo ""
+    log_warn "请新开终端登录验证（端口: ${ssh_ports}），60 秒内输入 yes 确认，超时自动回滚"
+    local _confirm=""
+    read -t 60 -rp "确认新连接正常请输入 yes: " _confirm || true
+    trap - HUP
+    if [[ "$_confirm" != "yes" ]]; then
+        log_warn "未确认，回滚 SSH 配置..."
+        _security_rollback_all "$dropin" "$service"
+        [[ -n "$_fw_old_ports" ]] && { save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"; load_module firewall 2>/dev/null && firewall_refresh_from_state || true; }
+        return 1
+    fi
+    # 确认通过后防火墙只留新端口
+    if [[ -n "$_fw_old_ports" ]]; then
+        save_state "FIREWALL_SSH_PORTS" "$ssh_ports"
+        load_module firewall 2>/dev/null && firewall_refresh_from_state || true
     fi
 
     save_state "SSH_PORTS" "$ssh_ports"

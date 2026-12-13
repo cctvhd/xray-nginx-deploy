@@ -84,7 +84,7 @@ _crowdsec_ensure_repo() {
             # Debian 13 起发行版自带 crowdsec + bouncer; packagecloud 未必有
             # 对应 codename 的仓库 (trixie 无 Release 文件, 加了反而污染 apt)。
             # 发行版源已有候选就用发行版包, 并清掉已加的坏 packagecloud 源。
-            if apt-cache policy crowdsec 2>/dev/null | grep -q "Candidate: [0-9]"; then
+            if apt-cache madison crowdsec 2>/dev/null | grep -v packagecloud | grep -qE '\| [0-9]+\.[0-9]+'; then
                 if [[ -f "$repo_file" ]]; then
                     rm -f "$repo_file"
                     log_info "已移除 packagecloud 源 (发行版自带 CrowdSec, 避免坏源污染 apt)"
@@ -221,15 +221,34 @@ _crowdsec_write_nginx_acquis() {
 
     mkdir -p "$(dirname "$target")"
     [[ -f "$target" ]] && cp -f "$target" "${target}.bak.$(date +%Y%m%d%H%M%S)"
-    {
-        echo "---"
-        echo "filenames:"
-        for log in "${logs[@]}"; do
-            echo "  - ${log}"
-        done
-        echo "labels:"
-        echo "  type: nginx"
-    } > "$target"
+    if [[ "$target" == "/etc/crowdsec/acquis.yaml" ]]; then
+        # 退回主文件时追加独立 YAML 文档，不覆盖已有采集配置；已追加过则跳过
+        if grep -q "xray-nginx-deploy nginx acquis" "$target" 2>/dev/null; then
+            log_info "nginx acquis 已存在于 ${target}，跳过追加"
+            save_state "CROWDSEC_NGINX_ACQUIS" "$target"
+            return 0
+        fi
+        {
+            echo "---"
+            echo "# xray-nginx-deploy nginx acquis"
+            echo "filenames:"
+            for log in "${logs[@]}"; do
+                echo "  - ${log}"
+            done
+            echo "labels:"
+            echo "  type: nginx"
+        } >> "$target"
+    else
+        {
+            echo "---"
+            echo "filenames:"
+            for log in "${logs[@]}"; do
+                echo "  - ${log}"
+            done
+            echo "labels:"
+            echo "  type: nginx"
+        } > "$target"
+    fi
     log_info "已写入 nginx acquis: ${target}"
     save_state "CROWDSEC_NGINX_ACQUIS" "$target"
 }
