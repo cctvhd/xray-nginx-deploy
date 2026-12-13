@@ -106,10 +106,13 @@ REPO
 
     local nginx_nofile="${GLOBAL_NOFILE_LIMIT:-1048576}"
     mkdir -p /etc/systemd/system/nginx.service.d
-    cat > /etc/systemd/system/nginx.service.d/99-xray-limits.conf << LIMITS
-[Service]
-LimitNOFILE=${nginx_nofile}
-LIMITS
+    local _limits_conf=/etc/systemd/system/nginx.service.d/99-xray-limits.conf
+    local _limits_new="[Service]
+LimitNOFILE=${nginx_nofile}"
+    if [[ ! -f "$_limits_conf" ]] || [[ "$(cat "$_limits_conf")" != "$_limits_new" ]]; then
+        printf '%s\n' "$_limits_new" > "$_limits_conf"
+        NGINX_LIMITS_CHANGED=1
+    fi
     systemctl daemon-reload >/dev/null 2>&1 || true
     log_info "Nginx systemd nofile 限制: ${nginx_nofile}"
 
@@ -142,6 +145,7 @@ create_nginx_dirs() {
 
     for domain in "${ALL_DOMAINS[@]}"; do
         mkdir -p "/var/www/${domain}"
+        touch "/var/www/${domain}/.xray-deploy"
         chmod 755 "/var/www/${domain}"
     done
 
@@ -500,8 +504,8 @@ log "${YELLOW}开始更新 Cloudflare IP 地址段...${NC}"
 get_cloudflare_ips() {
     local retries=3 delay=5
     for i in $(seq 1 "$retries"); do
-        CF_IPV4=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v4)
-        CF_IPV6=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v6)
+        CF_IPV4=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v4) || true
+        CF_IPV6=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v6) || true
         [[ -n "${CF_IPV4:-}" && -n "${CF_IPV6:-}" ]] && {
             log "成功获取 Cloudflare IP (第 $i 次)"
             return 0
@@ -604,11 +608,7 @@ SCRIPT_EOF
 setup_cf_ip_updater() {
     log_step "配置 Cloudflare IP 自动更新任务..."
 
-    cat > /etc/cron.weekly/update_cf_ip << 'CRON_EOF'
-#!/usr/bin/env bash
-/usr/local/bin/update_cf_ip.sh
-CRON_EOF
-    chmod +x /etc/cron.weekly/update_cf_ip
+    rm -f /etc/cron.weekly/update_cf_ip  # 旧版双份调度清理，只保留 crontab
 
     (crontab -l 2>/dev/null | grep -v "update_cf_ip.sh"; \
      echo "23 4 * * 0 /usr/local/bin/update_cf_ip.sh >/dev/null 2>&1") | crontab -
@@ -1598,7 +1598,7 @@ _purge_orphan_webroots() {
         [[ -n "$_d" ]] && _keep["$_d"]=1
     done
 
-    # 本次生成的配置仍在引用的目录
+    # 旧 servers.conf（mv 替换前）仍在引用的目录
     local _ref
     while read -r _ref; do
         [[ -n "$_ref" ]] && _keep["${_ref##*/}"]=1
@@ -1611,6 +1611,7 @@ _purge_orphan_webroots() {
         _name=$(basename "$_dir")
         [[ "$_name" == *.* ]] || continue           # 非域名目录不动
         [[ -n "${_keep[$_name]:-}" ]] && continue    # 表内或仍被引用
+        [[ -f "${_dir}.xray-deploy" ]] || continue   # 只删脚本建的（带标记）
         rm -rf "$_dir"
         log_info "已删除配置表不再引用的伪装站目录: /var/www/${_name}"
     done
@@ -1784,6 +1785,7 @@ generate_servers_conf() {
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${xhttp_root}"
 
         mkdir -p "/var/www/${XHTTP_DOMAIN}"
+        touch "/var/www/${XHTTP_DOMAIN}/.xray-deploy"
         generate_fake_site "/var/www/${XHTTP_DOMAIN}" "${XHTTP_DOMAIN}" "xray-xhttp"
 
         # 同域名合并：xhttp 与 gRPC 共用同一域名时，gRPC location 并入此 server 块
@@ -2013,6 +2015,7 @@ CONF
 
         # webroot 模板照常生成（/_fake 内部路径用它；主站 location / 才跟随伪装类型）。
         mkdir -p "/var/www/${_hy2_domain}"
+        touch "/var/www/${_hy2_domain}/.xray-deploy"
         generate_fake_site "/var/www/${_hy2_domain}" "${_hy2_domain}" "hysteria2"
 
         # 按伪装类型生成 location / 的内容。
@@ -2077,6 +2080,7 @@ CONF
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${grpc_root}"
 
         mkdir -p "/var/www/${GRPC_DOMAIN}"
+        touch "/var/www/${GRPC_DOMAIN}/.xray-deploy"
         generate_fake_site "/var/www/${GRPC_DOMAIN}" "${GRPC_DOMAIN}" "xray-grpc"
 
         cat >> "$_out" << CONF
@@ -2218,6 +2222,7 @@ CONF
         # 落地站也要有自己的伪装站：按 (域名, 协议) 分配唯一模板
         if [[ -n "${_proto:-}" ]]; then
             mkdir -p "/var/www/${_dom}"
+        touch "/var/www/${_dom}/.xray-deploy"
             generate_fake_site "/var/www/${_dom}" "$_dom" "$_proto"
         fi
 
@@ -2270,6 +2275,7 @@ CONF
         [[ -z "$reality_cert_path" ]] && reality_cert_path="/etc/letsencrypt/live/${reality_root}"
 
         mkdir -p "/var/www/${REALITY_DOMAIN}"
+        touch "/var/www/${REALITY_DOMAIN}/.xray-deploy"
         generate_fake_site "/var/www/${REALITY_DOMAIN}" "${REALITY_DOMAIN}" "xray-reality"
 
         cat >> "$_out" << CONF
@@ -2315,6 +2321,7 @@ CONF
         [[ -z "$xhttp_reality_cert_path" ]] && xhttp_reality_cert_path="/etc/letsencrypt/live/${xhttp_reality_root}"
 
         mkdir -p "/var/www/${XHTTP_REALITY_DOMAIN}"
+        touch "/var/www/${XHTTP_REALITY_DOMAIN}/.xray-deploy"
         generate_fake_site "/var/www/${XHTTP_REALITY_DOMAIN}" "${XHTTP_REALITY_DOMAIN}" "xhttp-reality"
 
         cat >> "$_out" << CONF
@@ -2464,8 +2471,13 @@ nginx_config_restore() {
 reload_nginx() {
     log_step "验证 Nginx 配置..."
     if nginx -t 2>&1; then
-        systemctl restart nginx
-        log_info "Nginx 配置验证通过并已重启，资源限制已生效"
+        if [[ "${NGINX_LIMITS_CHANGED:-0}" == "1" ]] || ! systemctl is-active --quiet nginx; then
+            systemctl restart nginx
+            log_info "Nginx 配置验证通过并已重启（LimitNOFILE 变化或此前未运行）"
+        else
+            systemctl reload nginx
+            log_info "Nginx 配置验证通过并已 reload"
+        fi
     else
         log_error "Nginx 配置验证失败，请检查配置文件"
         nginx -t

@@ -1650,6 +1650,7 @@ save_cert_request_status() {
 # ── 加载证书请求状态 ─────────────────────────────────────────
 load_cert_request_status() {
     CERT_SUCCESS_ROOTS=()
+    CERT_RENEWED_ROOTS=()
     CERT_EXISTING_ROOTS=()
     CERT_FAILED_ROOTS=()
     FAILED_CF_ACCOUNTS=()
@@ -1700,6 +1701,13 @@ show_cert_request_summary() {
     if [[ ${#CERT_SUCCESS_ROOTS[@]} -gt 0 ]]; then
         echo "  本次申请成功："
         for root_domain in "${CERT_SUCCESS_ROOTS[@]}"; do
+            echo "    *.${root_domain}"
+        done
+    fi
+
+    if [[ ${#CERT_RENEWED_ROOTS[@]} -gt 0 ]]; then
+        echo "  本次续期成功："
+        for root_domain in "${CERT_RENEWED_ROOTS[@]}"; do
             echo "    *.${root_domain}"
         done
     fi
@@ -1767,6 +1775,11 @@ check_existing_certs() {
                 -in "/etc/letsencrypt/live/${root_domain}/fullchain.pem" \
                 2>/dev/null | cut -d= -f2)
             log_info "证书已存在: *.${root_domain} (到期: ${expiry})"
+            if ! openssl x509 -checkend 604800 -noout \
+                -in "/etc/letsencrypt/live/${root_domain}/fullchain.pem" >/dev/null 2>&1; then
+                log_warn "证书 7 天内到期或已过期，需续期: *.${root_domain}"
+                all_exist=false
+            fi
             CERT_EXISTING_ROOTS+=("$root_domain")
         else
             log_warn "证书不存在: *.${root_domain}"
@@ -1802,10 +1815,22 @@ request_certificates() {
         local ini_file
         ini_file=$(get_domain_ini "$root_domain")
 
-        # 已有证书则跳过
+        # 已有证书：7 天内到期/已过期先续期，否则跳过
         if [[ -f "/etc/letsencrypt/live/${root_domain}/fullchain.pem" ]]; then
-            log_info "证书已存在，跳过: *.${root_domain}"
-            CERT_EXISTING_ROOTS+=("$root_domain")
+            if ! openssl x509 -checkend 604800 -noout \
+                -in "/etc/letsencrypt/live/${root_domain}/fullchain.pem" >/dev/null 2>&1; then
+                log_warn "证书 7 天内到期或已过期，执行续期: *.${root_domain}"
+                if certbot renew --cert-name "$root_domain" --non-interactive; then
+                    log_info "证书续期成功: *.${root_domain}"
+                    CERT_RENEWED_ROOTS+=("$root_domain")
+                else
+                    log_error "证书续期失败: *.${root_domain}"
+                    CERT_FAILED_ROOTS+=("$root_domain")
+                fi
+            else
+                log_info "证书已存在，跳过: *.${root_domain}"
+                CERT_EXISTING_ROOTS+=("$root_domain")
+            fi
             ROOT_DOMAIN_DONE["$root_domain"]="existing"
             save_state "CERT_PATH_${root_domain//./_}" "/etc/letsencrypt/live/${root_domain}"
             continue
@@ -1877,10 +1902,13 @@ request_certificates() {
                 echo "  2. API Token 是否有 Zone:DNS:Edit 权限"
                 echo "  3. 域名是否已添加到CF"
                 echo "  4. 上面 certbot 输出中的具体报错"
+            elif [[ -n "$rate_limit_hint" ]]; then
+                log_error "检测到限流，不再重试: ${rate_limit_hint}"
+                CERT_FAILED_ROOTS+=("$root_domain")
+                FAILED_CF_ACCOUNTS+=("$root_domain")
+                ROOT_DOMAIN_DONE["$root_domain"]="failed"
+                break
             else
-                if [[ -n "$rate_limit_hint" ]]; then
-                    log_warn "检测到限流，${rate_limit_hint}"
-                fi
                 log_warn "证书申请失败（退出码: ${certbot_rc}），60秒后重试..."
                 sleep 60
             fi
@@ -1958,7 +1986,7 @@ HOOK
         log_info "可用 systemctl list-timers | grep certbot 查看续期计划"
     else
         (crontab -l 2>/dev/null | grep -v certbot; \
-         echo "0 3 * * * certbot renew --quiet") | crontab -
+         echo "0 3 * * * $(command -v certbot || echo /usr/bin/certbot) renew --quiet") | crontab -
         log_info "自动续期配置完成（每天凌晨3点检查）"
     fi
 }
@@ -3606,8 +3634,7 @@ run_cert() {
 
         # 如果这是固定行（行号从0开始），记录主要域名
         # 我们需要要知道当前行号；但我们在读取 TSV 时没有行号。
-        # 代わりに，我们可以在处理时假设 TSV 文件的行顺序与 edit_nodes.py 中的数据顺序相同。
-        # 为了简单，我们跳过此处的主要域名设置，稍后我们将通过另一种方式处理。
+                # 为了简单，我们跳过此处的主要域名设置，稍后我们将通过另一种方式处理。
         # 实际上，我们可以在读取时保持行号，但为了简化，我们稍后从固定行中读取域名来设置主要域名。
         # 我们将在处理完所有行后，再根据固定行的域名设置主要域名。
     done < "$TSV_FILE"
@@ -3701,7 +3728,7 @@ EOF
             sed -i '/^[[:space:]]*dns_cloudflare_email/d' "$domain_ini"
             log_info "域名 *.${domain} → 账号${idx} (${domain_ini})"
         else
-            log_warn "找不到 CF 账号文件 для токена $token"
+            log_warn "找不到 CF 账号文件（token 对应的账号未配置）"
         fi
     done
 

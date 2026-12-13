@@ -175,7 +175,6 @@ naive_try_prebuilt_upgrade() {
 }
 
 install_naive() {
-    set -x  # DEBUG: 追踪执行
     log_step "安装 NaiveProxy 服务端（xcaddy 编译 Caddy+forwardproxy）..."
     _check_naive_system_deps
 
@@ -242,7 +241,6 @@ install_naive() {
         if ! tar -C /usr/local -xzf "${tmpdir}/${go_tar}"; then
             log_error "Go 压缩包解压失败: ${tmpdir}/${go_tar}"
             rm -rf "$tmpdir"
-            set +x
             exit 1
         fi
         rm -rf "$tmpdir"
@@ -367,7 +365,6 @@ install_naive() {
     if ! cp "${build_tmpdir}/caddy" /usr/local/bin/caddy-naive.new; then
         log_error "安装 caddy-naive 失败: 无法复制到 /usr/local/bin/"
         rm -f "$build_status" "$build_pid_file"  # 保留构建日志供排查
-        set +x
         exit 1
     fi
     chmod +x /usr/local/bin/caddy-naive.new
@@ -395,7 +392,6 @@ install_naive() {
     mkdir -p /var/lib/caddy-naive /etc/caddy-naive
     if ! chown -R caddy-naive:caddy-naive /var/lib/caddy-naive /etc/caddy-naive; then
         log_error "chown 失败，请确认 caddy-naive 用户存在"
-        set +x
         exit 1
     fi
 
@@ -425,7 +421,6 @@ SVC
     systemctl daemon-reload
     systemctl enable caddy-naive
     log_info "已生成 systemd service（已 enable）"
-    set +x  # DEBUG: 关闭追踪
 }
 
 
@@ -524,6 +519,7 @@ configure_naive() {
         load_module nginx
     fi
     mkdir -p "/var/www/${NAIVE_DOMAIN}"
+    touch "/var/www/${NAIVE_DOMAIN}/.xray-deploy"
     generate_fake_site "/var/www/${NAIVE_DOMAIN}" "${NAIVE_DOMAIN}" "naive"
     log_info "本地伪装站: /var/www/${NAIVE_DOMAIN}"
 
@@ -583,7 +579,7 @@ configure_naive() {
 
     route {
         forward_proxy {
-            basic_auth ${NAIVE_USER} ${NAIVE_PASS}
+            basic_auth ${NAIVE_USER} "${NAIVE_PASS}"
             hide_ip
             hide_via
             probe_resistance ${probe_link}.${NAIVE_DOMAIN}
@@ -620,8 +616,19 @@ get_naive_domain() {
 DOMAIN=$(get_naive_domain)
 [[ -z "$DOMAIN" ]] && { echo "[Naive Hook] 无法读取域名"; exit 1; }
 
-ROOT_DOMAIN=$(echo "$DOMAIN" | sed 's/^[^.]*\.//')
-ARCHIVE_DIR="/etc/letsencrypt/archive/${ROOT_DOMAIN}"
+# 只处理覆盖本域名的证书
+MATCHED=0
+for d in $RENEWED_DOMAINS; do
+    if [[ "$d" == "$DOMAIN" || "$d" == "*.${DOMAIN#*.}" ]]; then
+        MATCHED=1
+        break
+    fi
+done
+[[ "$MATCHED" -eq 0 ]] && exit 0
+
+ROOT_DOMAIN=$(echo "$DOMAIN" | awk -F. '{print $(NF-1)"."$NF}')
+ARCHIVE_DIR="${RENEWED_LINEAGE:-/etc/letsencrypt/archive/${ROOT_DOMAIN}}"
+[[ "$ARCHIVE_DIR" == */live/* ]] && ARCHIVE_DIR="${ARCHIVE_DIR/live/archive}"
 
 # 修复续签后新 privkeyN.pem 的权限（默认 600，caddy-naive 需要 640 certaccess）
 if [[ -d "$ARCHIVE_DIR" ]]; then
@@ -685,7 +692,7 @@ HOOK
 # ── 模块入口 ─────────────────────────────────────────────────
 run_naive() {
     log_step "========== NaiveProxy 安装 =========="
-    install_naive
+    install_naive || return 1
     configure_naive
     log_info "========== NaiveProxy 安装 & 配置完成 =========="
 }

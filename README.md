@@ -55,3 +55,5 @@ bash <(curl -fsSL https://raw.githubusercontent.com/cctvhd/xray-nginx-deploy/mai
 - 历史实验域会留下无主的 `DOMAIN_PROTO_<域>` / `DOMAIN_MODE_<域>` 空态键（域本身已
   不在 `DOMAIN_REGISTRY`）。它们不产生任何 nginx 路由或 server 块，只是 state 里的
   陈旧键。
+
+> 注意：根域名按最后两段计算（如 `a.b.example.com` → `example.com`），不支持 `eu.org` / `us.kg` / `co.uk` 这类公共后缀域名。
