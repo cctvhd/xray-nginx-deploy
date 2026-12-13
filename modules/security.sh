@@ -94,7 +94,7 @@ _security_has_authorized_key() {
         SECURITY_AUTHORIZED_KEY_FILES=("/root/.ssh/authorized_keys")
     fi
     for path in "${SECURITY_AUTHORIZED_KEY_FILES[@]}"; do
-        [[ -s "$path" ]] && return 0
+        [[ -s "$path" ]] && ssh-keygen -lf "$path" >/dev/null 2>&1 && return 0
     done
     return 1
 }
@@ -330,7 +330,7 @@ _security_require_effective_value() {
 
 _security_verify_effective_config() {
     local effective="$1" ssh_ports="$2" root_login="$3" allow_forward="$4" gateway_ports="$5"
-    local permit_tunnel="$6" alive_interval="$7" crypto_mode="$8"
+    local permit_tunnel="$6" alive_interval="$7" crypto_mode="$8" expected_kex="${9:-curve25519-sha256,diffie-hellman-group16-sha512}"
 
     _security_effective_ports_match "$effective" "$ssh_ports" || {
         log_error "SSH 生效端口不符合预期: ${ssh_ports}"
@@ -366,7 +366,7 @@ _security_verify_effective_config() {
     _security_require_effective_value "$effective" "maxstartups" "3:30:10" || return 1
     _security_require_effective_value "$effective" "strictmodes" "yes" || return 1
     [[ "$crypto_mode" == "modern" ]] || return 0
-    _security_require_effective_value "$effective" "kexalgorithms" "curve25519-sha256,diffie-hellman-group16-sha512" || return 1
+    _security_require_effective_value "$effective" "kexalgorithms" "$expected_kex" || return 1
     _security_require_effective_value "$effective" "ciphers" "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com" || return 1
     _security_require_effective_value "$effective" "macs" "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com" || return 1
 }
@@ -662,7 +662,8 @@ run_security_ssh() {
         while IFS=: read -r _u _ _uid _ _home _; do
             [[ "$_u" == "root" || "$_uid" -lt 1000 ]] && continue
             id -nG "$_u" 2>/dev/null | grep -qwE 'sudo|wheel' || continue
-            if [[ -f "${_home}/.ssh/authorized_keys" ]] && ssh-keygen -lf "${_home}/.ssh/authorized_keys" >/dev/null 2>&1; then
+            local _kf; _kf=$(_security_key_file_for "$_u")
+            if [[ -f "$_kf" ]] && ssh-keygen -lf "$_kf" >/dev/null 2>&1; then
                 _has_admin=1; break
             fi
         done < /etc/passwd
@@ -735,6 +736,11 @@ run_security_ssh() {
         *) crypto_mode="modern" ;;
     esac
 
+    local _kex="curve25519-sha256,diffie-hellman-group16-sha512" _supported
+    _supported=$(ssh -Q kex 2>/dev/null || true)
+    grep -qx "sntrup761x25519-sha512@openssh.com" <<<"$_supported" && _kex="sntrup761x25519-sha512@openssh.com,${_kex}"
+    grep -qx "mlkem768x25519-sha256" <<<"$_supported" && _kex="mlkem768x25519-sha256,${_kex}"
+
     local dropin_dir="/etc/ssh/sshd_config.d"
     local dropin="${dropin_dir}/10-xray-deploy-security.conf"
     SECURITY_MODIFIED_DROPINS=()
@@ -747,8 +753,10 @@ run_security_ssh() {
     mkdir -p "$dropin_dir"
     _security_ensure_dropin_include
     if grep -qE '^[[:space:]]*(Port|ListenAddress)[[:space:]]' /etc/ssh/sshd_config 2>/dev/null; then
-        SECURITY_MAIN_CONF_BACKUP="/etc/ssh/sshd_config.bak.$(date +%Y%m%d%H%M%S)"
-        cp -f /etc/ssh/sshd_config "$SECURITY_MAIN_CONF_BACKUP"
+        if [[ -z "${SECURITY_MAIN_CONF_BACKUP:-}" ]]; then
+            SECURITY_MAIN_CONF_BACKUP="/etc/ssh/sshd_config.bak.$(date +%Y%m%d%H%M%S)"
+            cp -f /etc/ssh/sshd_config "$SECURITY_MAIN_CONF_BACKUP"
+        fi
         log_warn "主配置存在未注释的 Port/ListenAddress（会与 drop-in 叠加），已备份并注释:"
         grep -nE '^[[:space:]]*(Port|ListenAddress)[[:space:]]' /etc/ssh/sshd_config
         sed -i -E 's/^([[:space:]]*(Port|ListenAddress)[[:space:]])/# xray-deploy commented: \1/' /etc/ssh/sshd_config
@@ -803,10 +811,6 @@ run_security_ssh() {
         echo "PrintLastLog yes"
         echo "Banner none"
         if [[ "$crypto_mode" == "modern" ]]; then
-            local _kex="curve25519-sha256,diffie-hellman-group16-sha512" _supported
-            _supported=$(ssh -Q kex 2>/dev/null || true)
-            grep -qx "sntrup761x25519-sha512@openssh.com" <<<"$_supported" && _kex="sntrup761x25519-sha512@openssh.com,${_kex}"
-            grep -qx "mlkem768x25519-sha256" <<<"$_supported" && _kex="mlkem768x25519-sha256,${_kex}"
             echo "KexAlgorithms ${_kex}"
             echo "Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com"
             echo "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com"
@@ -827,7 +831,7 @@ run_security_ssh() {
 
     log_step "验证 SSH 生效配置..."
     effective_after=$(_security_sshd_effective_config || true)
-    if [[ -z "$effective_after" ]] || ! _security_verify_effective_config "$effective_after" "$ssh_ports" "$root_login" "$allow_forward" "$gateway_ports" "$permit_tunnel" "$alive_interval" "$crypto_mode"; then
+    if [[ -z "$effective_after" ]] || ! _security_verify_effective_config "$effective_after" "$ssh_ports" "$root_login" "$allow_forward" "$gateway_ports" "$permit_tunnel" "$alive_interval" "$crypto_mode" "$_kex"; then
         log_error "SSH 生效配置验证失败，已恢复备份（如存在）"
         _security_restore_security_dropin "$dropin"
         _security_restore_modified_dropins
@@ -846,13 +850,21 @@ run_security_ssh() {
     fi
 
     # 防火墙已启用且端口变化：重启 ssh 前先放行新端口（新旧并存，确认后移除旧）
-    local _fw_old_ports=""
+    local _fw_old_ports="" _fw_changed=0
     if [[ "$(get_state CONF_FIREWALL 0)" == "1" && "$ssh_ports" != "$current_ports" ]]; then
         _fw_old_ports=$(get_state "FIREWALL_SSH_PORTS" "")
+        [[ -z "$_fw_old_ports" ]] && _fw_old_ports=$(get_state "SSH_PORTS" "")
+        [[ -z "$_fw_old_ports" ]] && _fw_old_ports="$current_ports"
         local _merged
         _merged=$(echo "$_fw_old_ports $ssh_ports" | tr ' ' '\n' | sort -nu | tr '\n' ' ' | sed 's/ $//')
         save_state "FIREWALL_SSH_PORTS" "$_merged"
-        load_module firewall 2>/dev/null && firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动放行新 SSH 端口"
+        _fw_changed=1
+        if ! { load_module firewall 2>/dev/null && firewall_refresh_from_state; }; then
+            log_error "防火墙刷新失败，回滚 SSH 配置（未重启 ssh）"
+            save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"
+            _security_rollback_all "$dropin" "$service"
+            return 1
+        fi
     fi
 
     if ! _security_restart_ssh "$service"; then
@@ -871,20 +883,24 @@ run_security_ssh() {
         return 1
     fi
 
-    trap '_security_rollback_all "$dropin" "$service" >/dev/null 2>&1; exit 129' HUP
+    trap '_security_rollback_all "$dropin" "$service" >/dev/null 2>&1; if [[ "${_fw_changed:-0}" == "1" ]]; then save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"; load_module firewall 2>/dev/null && firewall_refresh_from_state >/dev/null 2>&1; fi; exit 129' HUP
     echo ""
-    log_warn "请新开终端登录验证（端口: ${ssh_ports}），60 秒内输入 yes 确认，超时自动回滚"
+    if [[ "$root_login" == "no" ]]; then
+        log_warn "请用管理员用户新开终端登录，并执行 sudo -v 成功后，60 秒内输入 yes 确认，超时自动回滚"
+    else
+        log_warn "请新开终端登录验证（端口: ${ssh_ports}），60 秒内输入 yes 确认，超时自动回滚"
+    fi
     local _confirm=""
     read -t 60 -rp "确认新连接正常请输入 yes: " _confirm || true
     trap - HUP
     if [[ "$_confirm" != "yes" ]]; then
         log_warn "未确认，回滚 SSH 配置..."
         _security_rollback_all "$dropin" "$service"
-        [[ -n "$_fw_old_ports" ]] && { save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"; load_module firewall 2>/dev/null && firewall_refresh_from_state || true; }
+        [[ "$_fw_changed" == "1" ]] && { save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"; load_module firewall 2>/dev/null && firewall_refresh_from_state || true; }
         return 1
     fi
     # 确认通过后防火墙只留新端口
-    if [[ -n "$_fw_old_ports" ]]; then
+    if [[ "$_fw_changed" == "1" ]]; then
         save_state "FIREWALL_SSH_PORTS" "$ssh_ports"
         load_module firewall 2>/dev/null && firewall_refresh_from_state || true
     fi

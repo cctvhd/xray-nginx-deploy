@@ -334,12 +334,12 @@ run_crowdsec_install_config() {
         log_warn "nftables 未运行，建议先执行 nftables 防火墙安装/配置"
     fi
 
-    _crowdsec_ensure_repo
+    _crowdsec_ensure_repo || return 1
 
     if _crowdsec_pkg_installed "crowdsec"; then
         log_info "CrowdSec 已安装"
     else
-        _crowdsec_install_pkg "crowdsec"
+        _crowdsec_install_pkg "crowdsec" || return 1
     fi
 
     local bouncer_pkg
@@ -385,7 +385,7 @@ run_crowdsec_update() {
         return
     fi
 
-    _crowdsec_ensure_repo
+    _crowdsec_ensure_repo || return 1
     _crowdsec_update_pkgs
     _crowdsec_configure_bouncer
     _crowdsec_install_collections
