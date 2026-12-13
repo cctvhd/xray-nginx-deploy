@@ -337,12 +337,12 @@ _crowdsec_whitelist_admin_interactive() {
     dir="/etc/crowdsec/parsers/s02-enrich"
     file="${dir}/xray-deploy-admin-whitelist.yaml"
     mkdir -p "$dir"
-    if [[ -f "$file" ]] && grep -qF -- "- ${admin_ip}" "$file"; then
+    if [[ -f "$file" ]] && grep -qxF -- "    - ${admin_ip}" "$file"; then
         log_info "白名单已包含 ${admin_ip}"
         return 0
     fi
     if [[ -f "$file" ]]; then
-        sed -i "s|^    ip:|    ip:\n      - ${admin_ip}|" "$file"
+        sed -i "s|^  ip:|  ip:\n    - ${admin_ip}|" "$file"
     else
         cat > "$file" <<EOF
 name: xray-deploy/admin-whitelist
