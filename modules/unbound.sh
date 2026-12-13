@@ -367,7 +367,7 @@ generate_main_config() {
     # 注：只绑回环 ::1，不绑公网 v6（:: 通配）。访问控制本只放行回环，
     # 绑 :: 只会把 :53 暴露到公网 v6 纯当攻击面；resolv.conf 用 127.0.0.1，
     # v6 模式 resolv 走 ::1，二者都在回环覆盖内。
-    if is_ipv6_preferred 2>/dev/null; then
+    if [[ "$do_ip6" == "yes" ]] && is_ipv6_preferred 2>/dev/null; then
         unbound_prefer_ip6="yes"
     else
         unbound_prefer_ip6="no"
@@ -550,8 +550,8 @@ CUSTOM_EOF
 }
 
 generate_unbound_config() {
-    generate_main_config
-    generate_custom_config
+    generate_main_config || return 1
+    generate_custom_config || return 1
 }
 
 init_unbound_control() {
