@@ -82,12 +82,17 @@ init_module_list() {
 
 init_module_list
 
-RED='\033[0;31m'
+RED='\033[1;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
+BLUE='\033[1;36m'
 CYAN='\033[0;36m'
+WHITE='\033[0;97m'
+GRAY='\033[0;90m'
 NC='\033[0m'
+if [[ -n "${NO_COLOR:-}" ]]; then
+    RED=''; GREEN=''; YELLOW=''; BLUE=''; CYAN=''; WHITE=''; GRAY=''; NC=''
+fi
 
 log_info()  { echo -e "${GREEN}[INFO]${NC} $*"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
@@ -1888,6 +1893,29 @@ show_status() {
         fi
     done
     local total_modules=${#ALL_MODULES[@]}
+
+    if [[ "${1:-}" == "summary" ]]; then
+        local _inst_ok=0 _conf_ok=0 _bad="" _pair _name _val
+        for _pair in "Kernel:${s_kernel}" "System:${s_system}" "Unbound:${s_unbound}" \
+                     "Nginx:${s_nginx}" "Cert:${s_cert}" "Xray:${s_xray}" \
+                     "Sing-Box:${s_singbox}" "Hysteria2:${s_hysteria2}" \
+                     "NaiveProxy:${s_naive}" "WARP:${s_warp}"; do
+            _name="${_pair%%:*}"; _val="${_pair##*:}"
+            if [[ "$_val" == "OK" ]]; then _inst_ok=$((_inst_ok+1));
+            else _bad+=" ${_name} ✗"; fi
+        done
+        for _pair in "Nginx配置:${c_nginx}" "Xray配置:${c_xray}" "Sing-Box配置:${c_singbox}" \
+                     "Hysteria2配置:${c_hysteria2}" "NaiveProxy配置:${c_naive}" "WARP配置:${c_warp}"; do
+            _name="${_pair%%:*}"; _val="${_pair##*:}"
+            if [[ "$_val" == "OK" ]]; then _conf_ok=$((_conf_ok+1));
+            else _bad+=" ${_name} ✗"; fi
+        done
+        if [[ "$(get_state "CREDENTIAL_RESET_INCOMPLETE" "0")" == "1" ]]; then
+            echo -e "  ${RED}⚠ 凭据重置未完成：请先重新执行「客户端订阅 → 重置全部凭据」${NC}"
+        fi
+        echo -e "  ${GRAY}组件 ${_inst_ok}/10 OK · 配置 ${_conf_ok}/6 OK · 模块缓存 ${cached_count}/${total_modules} · REGION ${HW_REGION:-eu}${NC}${RED}${_bad}${NC}"
+        return 0
+    fi
 
     echo ""
     echo -e "${BLUE}================ 当前状态 ================${NC}"
@@ -4132,6 +4160,7 @@ upgrade_menu_line() {
 }
 
 do_upgrade_menu() {
+    local _preset="${1:-}"
     while true; do
         clear
         echo ""
@@ -4158,7 +4187,11 @@ do_upgrade_menu() {
         echo ""
 
         local upgrade_choice component
-        read -rp "  请选择: " upgrade_choice
+        if [[ -n "$_preset" ]]; then
+            upgrade_choice="$_preset"; _preset=""
+        else
+            read -rp "  请选择: " upgrade_choice
+        fi
         echo ""
 
         case "$upgrade_choice" in
@@ -4740,52 +4773,121 @@ _menu_invalid() {
     sleep 1
 }
 
-menu_system() {
+# ── 菜单定义（单一数据源）────────────────────────────────────
+# 每项格式：显示名|动作名|函数|完成后暂停(1/空)
+# 主菜单展开、子菜单展示、N.M 直达分发都读这份，避免名称/编号漂移。
+MENU_CAT_1_TITLE="系统准备"
+MENU_ITEMS_1=(
+    "内核升级|内核升级|do_upgrade_kernel|"
+    "系统优化|系统优化|do_optimize_system|"
+    "Unbound|安装 Unbound|do_inst_unbound|"
+    "WARP 凭证|配置 WARP|do_warp|"
+    "SELinux 管理|SELinux 管理|do_selinux_mgmt|"
+)
+MENU_CAT_2_TITLE="域名与证书"
+MENU_ITEMS_2=(
+    "申请证书/配置表|申请证书|do_inst_cert|"
+    "域名分配与到期|域名分配与证书到期|show_domain_allocation|1"
+)
+MENU_CAT_3_TITLE="协议服务"
+MENU_ITEMS_3=(
+    "Nginx|Nginx|menu_component_nginx|"
+    "Xray|Xray|menu_component_xray|"
+    "Sing-Box|Sing-Box|menu_component_singbox|"
+    "Hysteria2|Hysteria2|menu_component_hysteria2|"
+    "NaiveProxy|NaiveProxy|menu_component_naive|"
+    "mosdns-x|mosdns-x|menu_component_mosdns|"
+)
+MENU_CAT_4_TITLE="升级组件"
+MENU_ITEMS_4=(
+    "单个组件升级|升级组件|do_upgrade_menu|"
+    "全部升级|全部升级|do_upgrade_menu:7|"
+    "升级日志|升级日志|do_upgrade_menu:l|"
+    "实时跟踪|实时跟踪|do_upgrade_menu:t|"
+    "自动升级设置|自动升级设置|do_upgrade_menu:a|"
+)
+MENU_CAT_5_TITLE="客户端订阅"
+MENU_ITEMS_5=(
+    "生成客户端链接|生成客户端链接|do_client|"
+    "重置全部凭据|重置所有节点凭据并生成新订阅|do_reset_client_credentials|"
+)
+MENU_CAT_6_TITLE="安全加固"
+MENU_ITEMS_6=(
+    "SSH 检查/加固|SSH 登录安全检查/加固|do_security_ssh|"
+    "SSH 公钥管理|SSH 公钥管理|do_security_keys|"
+    "nftables 防火墙|nftables 防火墙安装/配置|do_firewall_nftables|"
+    "CrowdSec 安装/配置|CrowdSec 安装/配置|do_crowdsec_install_config|"
+    "CrowdSec 更新|CrowdSec 更新|do_crowdsec_update|"
+)
+MENU_CAT_7_TITLE="状态与诊断"
+MENU_ITEMS_7=(
+    "当前状态|查看状态|show_status|1"
+    "配置健康检查|配置健康检查|do_preflight_report|"
+)
+MENU_CAT_8_TITLE="维护"
+MENU_ITEMS_8=(
+    "同步模块|同步模块|do_sync_modules|"
+    "系统清理|系统清理|do_cleanup|"
+    "卸载/清理|卸载/清理|do_uninstall_menu|"
+    "全部重装|全部重装|do_reinstall_all|"
+)
+
+# 东亚宽度（中文按 2 计，与 render_table 同算法）
+_menu_disp_width() {
+    python3 -c 'import sys,unicodedata; print(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in sys.argv[1]))' "$1"
+}
+
+# 执行一个菜单项：动作类经 run_menu_action；组件菜单/升级菜单直接进入
+_menu_run_item() {
+    local entry="$1" name label func pause
+    IFS='|' read -r name label func pause <<< "$entry"
+    case "$func" in
+        menu_component_*) "$func" ;;
+        do_upgrade_menu)
+            run_menu_action "升级组件" do_upgrade_menu ;;
+        do_upgrade_menu:*)
+            run_menu_action "$label" do_upgrade_menu "${func#do_upgrade_menu:}" ;;
+        *)
+            run_menu_action "$label" "$func"
+            [[ -n "$pause" ]] && read -rp "按回车继续..." _
+            ;;
+    esac
+}
+
+# 通用分类子菜单
+menu_category() {
+    local cat="$1"
+    local title_var="MENU_CAT_${cat}_TITLE" items_var="MENU_ITEMS_${cat}"
+    local -n _items="$items_var"
     while true; do
-        _menu_header "系统准备"
-        echo "  1. 内核升级"
-        echo "  2. 系统优化"
-        echo "  3. Unbound（安装并配置）"
-        echo "  4. WARP 凭证（Xray / Sing-Box 配置前需要）"
-        echo "  5. SELinux 管理（仅 RHEL 系）"
-        echo "  q. 返回主菜单"
+        _menu_header "${!title_var}"
+        local i entry name
+        for i in "${!_items[@]}"; do
+            entry="${_items[$i]}"; name="${entry%%|*}"
+            echo -e "  ${WHITE}$((i+1)). ${name}${NC}"
+        done
+        echo -e "  ${GRAY}q. 返回主菜单${NC}"
         echo ""
         local choice
         read -rp "  请选择: " choice
         echo ""
-        case "$choice" in
-            1) run_menu_action "内核升级" do_upgrade_kernel ;;
-            2) run_menu_action "系统优化" do_optimize_system ;;
-            3) run_menu_action "安装 Unbound" do_inst_unbound ;;
-            4) run_menu_action "配置 WARP" do_warp ;;
-            5) run_menu_action "SELinux 管理" do_selinux_mgmt ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
+        if [[ "$choice" == "q" || "$choice" == "Q" ]]; then
+            return
+        elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#_items[@]} )); then
+            _menu_run_item "${_items[$((choice-1))]}"
+        else
+            _menu_invalid
+        fi
     done
 }
 
-menu_domain() {
-    while true; do
-        _menu_header "域名与证书"
-        echo "  1. 申请证书 / 配置表"
-        echo "  2. 域名分配与证书到期"
-        echo "  q. 返回主菜单"
-        echo ""
-        local choice
-        read -rp "  请选择: " choice
-        echo ""
-        case "$choice" in
-            1) run_menu_action "申请证书" do_inst_cert ;;
-            2)
-                run_menu_action "域名分配与证书到期" show_domain_allocation
-                read -rp "按回车继续..." _
-                ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
-    done
-}
+menu_system()      { menu_category 1; }
+menu_domain()      { menu_category 2; }
+menu_protocol()    { menu_category 3; }
+menu_client()      { menu_category 5; }
+menu_security()    { menu_category 6; }
+menu_status()      { menu_category 7; }
+menu_maintenance() { menu_category 8; }
 
 # 协议组件操作菜单：1 安装 / 2 配置 / 3 重新配置 / [额外项] / 卸载。
 # mosdns-x 安装已含配置，无配置/重新配置，编号为 1 安装 / 2 卸载（不对齐占位）。
@@ -4795,20 +4897,20 @@ menu_component() {
     while true; do
         _menu_header "协议服务 → ${title}"
         if [[ -z "$conf" ]]; then
-            echo "  1. 安装 ${title}（已含配置）"
-            echo "  2. 卸载 ${title}"
+            echo -e "  ${WHITE}1. 安装 ${title}（已含配置）${NC}"
+            echo -e "  ${WHITE}2. 卸载 ${title}${NC}"
         else
-            echo "  1. 安装 ${title}"
-            echo "  2. 配置 ${title}"
-            echo "  3. 重新配置 ${title}（先清理再生成）"
+            echo -e "  ${WHITE}1. 安装 ${title}${NC}"
+            echo -e "  ${WHITE}2. 配置 ${title}${NC}"
+            echo -e "  ${WHITE}3. 重新配置 ${title}（先清理再生成）${NC}"
             if [[ -n "$extra_func" ]]; then
-                echo "  4. ${extra_label}"
-                echo "  5. 卸载 ${title}"
+                echo -e "  ${WHITE}4. ${extra_label}${NC}"
+                echo -e "  ${WHITE}5. 卸载 ${title}${NC}"
             else
-                echo "  4. 卸载 ${title}"
+                echo -e "  ${WHITE}4. 卸载 ${title}${NC}"
             fi
         fi
-        echo "  q. 返回协议服务"
+        echo -e "  ${GRAY}q. 返回协议服务${NC}"
         echo ""
         local choice
         read -rp "  请选择: " choice
@@ -4852,121 +4954,55 @@ menu_component() {
     done
 }
 
-menu_protocol() {
-    while true; do
-        _menu_header "协议服务"
-        echo "  1. Nginx"
-        echo "  2. Xray"
-        echo "  3. Sing-Box"
-        echo "  4. Hysteria2"
-        echo "  5. NaiveProxy"
-        echo "  6. mosdns-x"
-        echo "  q. 返回主菜单"
-        echo ""
-        local choice
-        read -rp "  请选择组件: " choice
-        echo ""
-        case "$choice" in
-            1) menu_component "Nginx" do_inst_nginx do_conf_nginx do_reconf_nginx cleanup_nginx_module ;;
-            2) menu_component "Xray" do_inst_xray do_conf_xray do_reconf_xray cleanup_xray_module ;;
-            3) menu_component "Sing-Box" do_inst_singbox do_conf_singbox do_reconf_singbox cleanup_singbox_module ;;
-            4) menu_component "Hysteria2" do_inst_hysteria2 do_conf_hysteria2 do_reconf_hysteria2 cleanup_hysteria2_module \
-                   "设置 Hysteria2 资源限制（CPU/内存）" do_set_hysteria2_limits ;;
-            5) menu_component "NaiveProxy" do_inst_naive do_conf_naive do_reconf_naive cleanup_naive_module ;;
-            6) menu_component "mosdns-x" do_inst_mosdns "" "" cleanup_mosdns_module ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
+menu_component_nginx()     { menu_component "Nginx" do_inst_nginx do_conf_nginx do_reconf_nginx cleanup_nginx_module; }
+menu_component_xray()      { menu_component "Xray" do_inst_xray do_conf_xray do_reconf_xray cleanup_xray_module; }
+menu_component_singbox()   { menu_component "Sing-Box" do_inst_singbox do_conf_singbox do_reconf_singbox cleanup_singbox_module; }
+menu_component_hysteria2() { menu_component "Hysteria2" do_inst_hysteria2 do_conf_hysteria2 do_reconf_hysteria2 cleanup_hysteria2_module "设置 Hysteria2 资源限制（CPU/内存）" do_set_hysteria2_limits; }
+menu_component_naive()     { menu_component "NaiveProxy" do_inst_naive do_conf_naive do_reconf_naive cleanup_naive_module; }
+menu_component_mosdns()    { menu_component "mosdns-x" do_inst_mosdns "" "" cleanup_mosdns_module; }
+
+# 主菜单展开二级项：每行 3 个，列宽按东亚宽度对齐
+_menu_print_expanded() {
+    local cat entry name label i col=0 line="" w pad
+    for cat in 1 2 3 4 5 6 7 8; do
+        local title_var="MENU_CAT_${cat}_TITLE" items_var="MENU_ITEMS_${cat}"
+        local -n _items="$items_var"
+        if [[ "$cat" == "3" ]]; then
+            echo -e "  ${YELLOW}3  ${!title_var}${NC} ${GRAY}（选组件后再选 安装/配置/重新配置/卸载）${NC}"
+        else
+            echo -e "  ${YELLOW}${cat}  ${!title_var}${NC}"
+        fi
+        line=""; col=0
+        for i in "${!_items[@]}"; do
+            entry="${_items[$i]}"; name="${entry%%|*}"
+            label="${cat}.$((i+1)) ${name}"
+            if (( col == 2 )); then
+                line+="    ${WHITE}${label}${NC}"
+                echo -e "$line"; line=""; col=0
+            else
+                w=$(_menu_disp_width "$label")
+                pad=$(( 24 - w )); (( pad < 2 )) && pad=2
+                line+="    ${WHITE}${label}${NC}$(printf '%*s' "$pad" '')"
+                col=$((col+1))
+            fi
+        done
+        [[ -n "$line" ]] && echo -e "$line"
     done
 }
 
-menu_client() {
-    while true; do
-        _menu_header "客户端订阅"
-        echo "  1. 生成客户端链接"
-        echo "  2. 重置全部凭据（旧订阅失效）"
-        echo "  q. 返回主菜单"
-        echo ""
-        local choice
-        read -rp "  请选择: " choice
-        echo ""
-        case "$choice" in
-            1) run_menu_action "生成客户端链接" do_client ;;
-            2) run_menu_action "重置所有节点凭据并生成新订阅" do_reset_client_credentials ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
-    done
-}
-
-menu_security() {
-    while true; do
-        _menu_header "安全加固"
-        echo "  1. SSH 检查 / 加固"
-        echo "  2. SSH 公钥管理"
-        echo "  3. nftables 防火墙"
-        echo "  4. CrowdSec 安装 / 配置"
-        echo "  5. CrowdSec 更新"
-        echo "  q. 返回主菜单"
-        echo ""
-        local choice
-        read -rp "  请选择: " choice
-        echo ""
-        case "$choice" in
-            1) run_menu_action "SSH 登录安全检查/加固" do_security_ssh ;;
-            2) run_menu_action "SSH 公钥管理" do_security_keys ;;
-            3) run_menu_action "nftables 防火墙安装/配置" do_firewall_nftables ;;
-            4) run_menu_action "CrowdSec 安装/配置" do_crowdsec_install_config ;;
-            5) run_menu_action "CrowdSec 更新" do_crowdsec_update ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
-    done
-}
-
-menu_status() {
-    while true; do
-        _menu_header "状态与诊断"
-        echo "  1. 当前状态"
-        echo "  2. 配置健康检查"
-        echo "  q. 返回主菜单"
-        echo ""
-        local choice
-        read -rp "  请选择: " choice
-        echo ""
-        case "$choice" in
-            1)
-                run_menu_action "查看状态" show_status
-                read -rp "按回车继续..." _
-                ;;
-            2) run_menu_action "配置健康检查" do_preflight_report ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
-    done
-}
-
-menu_maintenance() {
-    while true; do
-        _menu_header "维护"
-        echo "  1. 同步模块"
-        echo "  2. 系统清理 / 维护"
-        echo "  3. 卸载 / 清理"
-        echo "  4. 全部重装（先清理再执行全流程）"
-        echo "  q. 返回主菜单"
-        echo ""
-        local choice
-        read -rp "  请选择: " choice
-        echo ""
-        case "$choice" in
-            1) run_menu_action "同步模块" do_sync_modules ;;
-            2) run_menu_action "系统清理" do_cleanup ;;
-            3) run_menu_action "卸载/清理" do_uninstall_menu ;;
-            4) run_menu_action "全部重装" do_reinstall_all ;;
-            q|Q) return ;;
-            *) _menu_invalid ;;
-        esac
-    done
+# N.M 直达：执行后进入该分类子菜单（3.M 进组件菜单、4.M 进升级菜单后回主菜单）
+_menu_direct() {
+    local cat="$1" idx="$2"
+    local items_var="MENU_ITEMS_${cat}"
+    local -n _items="$items_var"
+    if (( idx < 1 || idx > ${#_items[@]} )); then
+        _menu_invalid; return
+    fi
+    _menu_run_item "${_items[$((idx-1))]}"
+    case "$cat" in
+        3|4) ;;
+        *) menu_category "$cat" ;;
+    esac
 }
 
 # ── 主循环 ─────────────────────────────────────────────────
@@ -4978,24 +5014,16 @@ main_menu_loop() {
         echo -e "${BLUE}   Xray + Nginx + Sing-Box 部署工具${NC}"
         echo -e "${BLUE}   GitHub: cctvhd/xray-nginx-deploy${NC}"
         echo -e "${BLUE}==========================================${NC}"
-
-        show_status
-
-        echo "  0. 一键安装（全流程，含内核升级与系统优化）"
-        echo "  1. 系统准备"
-        echo "  2. 域名与证书"
-        echo "  3. 协议服务"
-        echo "  4. 升级组件"
-        echo "  5. 客户端订阅"
-        echo "  6. 安全加固"
-        echo "  7. 状态与诊断"
-        echo "  8. 维护"
-        echo "  q. 退出"
         echo ""
-        echo -e "  再次运行: ${CYAN}bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
+        show_status summary
+        echo ""
+        echo -e "  ${YELLOW}0  一键安装（全流程）${NC}"
+        _menu_print_expanded
+        echo -e "  ${GRAY}q  退出${NC}"
+        echo -e "  ${GRAY}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
         local choice
-        read -rp "  请选择: " choice
+        read -rp "  请选择（输入 1 进分类，输入 5.1 直达）: " choice
         echo ""
 
         case "$choice" in
@@ -5009,7 +5037,13 @@ main_menu_loop() {
             7) menu_status ;;
             8) menu_maintenance ;;
             q|Q) exit 0 ;;
-            *) _menu_invalid ;;
+            *)
+                if [[ "$choice" =~ ^[1-8]\.[0-9]+$ ]]; then
+                    _menu_direct "${choice%%.*}" "${choice##*.}"
+                else
+                    _menu_invalid
+                fi
+                ;;
         esac
     done
 }

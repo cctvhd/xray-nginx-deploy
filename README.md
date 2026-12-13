@@ -21,7 +21,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/cctvhd/xray-nginx-deploy/mai
 
 ## 菜单结构
 
-主菜单按分类组织，动作完成后回到所在子菜单，按 `q` 返回上一级：
+主菜单按分类组织并直接展开二级项：输入单个数字（如 `5`）进入分类子菜单，输入 `N.M`（如 `5.1`）直达对应动作，完成后回到所在子菜单；按 `q` 返回上一级。设置 `NO_COLOR=1` 可关闭颜色：
 
 - `0` 一键安装（全流程）
 - `1` 系统准备（内核升级 / 系统优化 / Unbound / WARP 凭证 / SELinux 管理）
