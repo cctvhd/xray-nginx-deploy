@@ -4482,6 +4482,21 @@ run_full_install_flow() {
 
     sync_refresh_nginx_routes "Sing-Box"
 
+    load_module hysteria2
+    run_hysteria2
+    save_state "INST_HYSTERIA2" "1"
+    save_state "CONF_HYSTERIA2" "1"
+
+    load_module mosdns
+    if mosdns_installed; then
+        log_info "mosdns-x 已安装，跳过（配置保持原样）"
+    else
+        run_mosdns
+    fi
+    save_state "INST_MOSDNS" "1"
+
+    log_info "NaiveProxy 需编译 Caddy，未纳入一键安装；需要时走「协议服务 → NaiveProxy → 安装」"
+
     # SELinux 策略收尾：nginx 及全部服务配置已完成，重新发现 nginx 端口并补全标签。
     # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部配置完成后由用户通过「系统准备 → SELinux 管理」手动开）。
     load_module system >/dev/null 2>&1 || true
