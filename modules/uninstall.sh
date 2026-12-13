@@ -551,8 +551,6 @@ cleanup_firewall_module() {
 
     systemctl disable --now nftables >/dev/null 2>&1 || true
     nft delete table inet filter >/dev/null 2>&1 || true
-    nft delete table ip nat >/dev/null 2>&1 || true
-    nft delete table ip6 nat >/dev/null 2>&1 || true
 
     remove_path_if_exists "$config"
     # 清理自动备份：config.bak.<ts>

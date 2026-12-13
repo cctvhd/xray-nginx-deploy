@@ -26,7 +26,6 @@ cleanup_old_warp() {
     # ID_LIKE 衍生系统也能命中 rpm 清理，避免漏分支。
     if command -v apt-get >/dev/null 2>&1; then
         apt-get remove -y --purge cloudflare-warp >/dev/null 2>&1 || true
-        apt-get autoremove -y >/dev/null 2>&1 || true
         rm -f /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
         rm -f /etc/apt/sources.list.d/cloudflare-client.list
     else
