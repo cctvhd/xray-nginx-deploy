@@ -234,7 +234,7 @@ $(_firewall_build_ipv6_input "$dual_stack")
         ip protocol icmp icmp type echo-request limit rate 10/second burst 20 packets accept
         ip protocol icmp icmp type != echo-request accept
 
-        tcp dport { ${ssh_set} } ct state new meter ssh_meter { ip saddr limit rate 5/minute burst 3 packets } accept
+        tcp dport { ${ssh_set} } ct state new meter ssh_meter { ip saddr limit rate 10/minute burst 5 packets } accept
         tcp dport { ${ssh_set} } ct state new reject with tcp reset
 
         tcp dport { 80, 443 } ct state new accept
@@ -375,7 +375,44 @@ run_firewall_nftables() {
         log_error "额外 UDP 端口格式无效: ${extra_udp}（应为 1-65535 的数字）"
     done
 
+    # 当前 SSH 连接端口不在放行列表：先警告并要求确认。
+    # 注意 established 连接会继续放行，当前会话不断不代表新规则没问题。
+    local _cur_ssh_port=""
+    [[ -n "${SSH_CONNECTION:-}" ]] && _cur_ssh_port=$(awk '{print $4}' <<<"$SSH_CONNECTION")
+    if [[ -n "$_cur_ssh_port" ]] && ! grep -qw "$_cur_ssh_port" <<<"$ssh_ports"; then
+        log_warn "当前 SSH 连接端口 ${_cur_ssh_port} 不在放行列表（${ssh_ports}）里！"
+        log_warn "应用后当前会话不会断（established 放行），但新连接将被拒绝。"
+        local _confirm
+        read -rp "确认继续？[y/N]: " _confirm
+        [[ "${_confirm,,}" == "y" ]] || { log_info "已取消，未应用防火墙"; return 0; }
+    fi
+
+    # 备份脚本自己的表（inet filter）与配置文件，60 秒内未确认则回滚。
+    # 只恢复自己的表，不 flush ruleset，避免清掉 hysteria/crowdsec 的表。
+    local _bak_table="" _bak_config=""
+    if nft list table inet filter >/dev/null 2>&1; then
+        _bak_table=$(mktemp); nft list table inet filter > "$_bak_table"
+    fi
+    if [[ -f "$config" ]]; then
+        _bak_config=$(mktemp); cp -a "$config" "$_bak_config"
+    fi
+
     _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack" || return 1
+
+    echo ""
+    log_warn "防火墙已应用。请新开一个 SSH 窗口验证能登录（当前会话不断不算数），"
+    local _ok=""
+    read -t 60 -rp "确认新连接正常请输入 y（60 秒无确认自动回滚）: " _ok || true
+    if [[ "${_ok,,}" != "y" ]]; then
+        log_warn "未确认，正在回滚防火墙规则..."
+        nft delete table inet filter 2>/dev/null || true
+        [[ -n "$_bak_table" ]] && nft -f "$_bak_table"
+        if [[ -n "$_bak_config" ]]; then cp -a "$_bak_config" "$config"; else rm -f "$config"; fi
+        log_warn "已回滚到应用前的规则"
+        rm -f "$_bak_table" "$_bak_config"
+        return 0
+    fi
+    rm -f "$_bak_table" "$_bak_config"
 
     log_info "nftables 防火墙配置完成"
 }

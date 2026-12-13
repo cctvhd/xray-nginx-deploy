@@ -29,7 +29,31 @@ _CLEANUP_SYSLOG_FILES=(cron maillog messages secure)
 # ── 补 /etc/logrotate.d/syslog（缺失时会话机 messages 从不轮转而膨胀）─
 _cleanup_ensure_logrotate() {
     local conf="/etc/logrotate.d/syslog"
-    [[ -f "$conf" ]] && return 0
+    # 已部署机器自愈：脚本旧版在 EL 系写过 syslog，与 rsyslog 包自带的
+    # rsyslog 重复管理同一批文件 → duplicate log entry，logrotate 每天失败。
+    # 若 syslog 不属于任何包、且目录里另有文件已管理 /var/log/messages，删掉脚本那份。
+    if [[ -f "$conf" ]]; then
+        local _owned=0 _other=0 f
+        if command -v rpm >/dev/null 2>&1 && rpm -qf "$conf" >/dev/null 2>&1; then _owned=1; fi
+        if command -v dpkg >/dev/null 2>&1 && dpkg -S "$conf" >/dev/null 2>&1; then _owned=1; fi
+        for f in /etc/logrotate.d/*; do
+            [[ "$f" == "$conf" ]] && continue
+            grep -q '^/var/log/messages' "$f" 2>/dev/null && _other=1
+        done
+        if (( _owned == 0 && _other == 1 )); then
+            log_warn "删除脚本旧版写的重复 logrotate 配置: ${conf}（已有其他文件管理 /var/log/messages）"
+            rm -f "$conf"
+        fi
+        return 0
+    fi
+    # 写之前先查：已有文件管理 /var/log/messages 就不写，避免重复条目
+    local f
+    for f in /etc/logrotate.d/*; do
+        if grep -q '^/var/log/messages' "$f" 2>/dev/null; then
+            log_info "已有 logrotate 配置管理 /var/log/messages（${f}），跳过补写"
+            return 0
+        fi
+    done
     log_info "补齐日志轮转配置: ${conf}"
     cat > "$conf" <<'EOF'
 /var/log/cron
@@ -122,6 +146,7 @@ _cleanup_safe_all() {
 _cleanup_kdump() {
     local active="" c
     systemctl is-active kdump >/dev/null 2>&1 && active="active"
+    systemctl is-active kdump-tools >/dev/null 2>&1 && active="active"
     if [[ -z "$active" ]] && ! grep -q 'crashkernel' /proc/cmdline 2>/dev/null; then
         log_info "kdump 未启用且无 crashkernel 预留，跳过"
         return 0
@@ -131,18 +156,30 @@ _cleanup_kdump() {
     [[ "${c,,}" != "y" ]] && { log_info "已取消"; return 0; }
 
     systemctl disable --now kdump >/dev/null 2>&1 || true
+    systemctl disable --now kdump-tools >/dev/null 2>&1 || true
     log_info "kdump 服务已禁用"
 
     if command -v grubby >/dev/null 2>&1; then
         grubby --update-kernel=ALL --remove-args=crashkernel >/dev/null 2>&1 || true
         log_info "已从 grub 引导项移除 crashkernel"
     fi
-    if [[ -f /etc/default/grub ]] && grep -q 'crashkernel' /etc/default/grub; then
-        sed -ri 's/\bcrashkernel=[^ "]*//g' /etc/default/grub
-        log_info "已从 /etc/default/grub 移除 crashkernel"
+    local _grub_changed=0 _gf
+    for _gf in /etc/default/grub /etc/default/grub.d/*.cfg; do
+        [[ -f "$_gf" ]] || continue
+        if grep -q 'crashkernel' "$_gf"; then
+            sed -ri 's/crashkernel=[^ "]*//g' "$_gf"
+            log_info "已从 ${_gf} 移除 crashkernel"
+            _grub_changed=1
+        fi
+    done
+    if (( _grub_changed == 1 )) && command -v update-grub >/dev/null 2>&1; then
+        update-grub >/dev/null 2>&1 || true
+        log_info "已运行 update-grub"
     fi
-    rm -f /boot/initramfs-*kdump.img 2>/dev/null || true
-    log_info "已删除 kdump initramfs 镜像"
+    if compgen -G '/boot/initramfs-*kdump.img' >/dev/null; then
+        rm -f /boot/initramfs-*kdump.img
+        log_info "已删除 kdump initramfs 镜像"
+    fi
 
     log_warn "内存预留需重启后释放：请择机重启（勿立即重启代理节点）"
 }
@@ -171,27 +208,31 @@ _cleanup_kernel_report() {
 
 # ── 模块入口：单次性子菜单 ───────────────────────────────────
 run_cleanup() {
-    clear
-    echo ""
-    echo -e "\e[34m================ 系统清理 / 维护 ================\e[0m"
-    echo "  1. 一键安全清理（日志轮转/截断 + 包缓存 + snap 旧版本）"
-    echo "  2. kdump 内存预留处理（禁用 + 移除 crashkernel，重启生效）"
-    echo "  3. 旧内核体检（仅报告，保留降级回退）"
-    echo "  q. 返回"
-    echo ""
-    read -rp "  请选择: " cleanup_choice
-    echo ""
+    local _blue="${BLUE:-\033[1;36m}" _white="${WHITE:-\033[0;97m}" _nc="${NC:-\033[0m}"
+    while true; do
+        clear
+        echo ""
+        echo -e "${_blue}================ 系统清理 / 维护 ================${_nc}"
+        echo -e "  ${_white}1. 一键安全清理（日志轮转/截断 + 包缓存 + snap 旧版本）${_nc}"
+        echo -e "  ${_white}2. kdump 内存预留处理（禁用 + 移除 crashkernel，重启生效）${_nc}"
+        echo -e "  ${_white}3. 旧内核体检（仅报告，保留降级回退）${_nc}"
+        echo -e "  ${_white}q. 返回${_nc}"
+        echo ""
+        local cleanup_choice
+        read -rp "  请选择: " cleanup_choice
+        echo ""
 
-    case "$cleanup_choice" in
-        1) _cleanup_safe_all ;;
-        2) _cleanup_kdump ;;
-        3) _cleanup_kernel_report ;;
-        q|Q) ;;
-        *)
-            log_error "无效选择"
-            sleep 1
-            ;;
-    esac
+        case "$cleanup_choice" in
+            1) _cleanup_safe_all ;;
+            2) _cleanup_kdump ;;
+            3) _cleanup_kernel_report ;;
+            q|Q) return ;;
+            *)
+                log_error "无效选择"
+                sleep 1
+                ;;
+        esac
+    done
 }
 
 # 独立运行（bash modules/cleanup.sh）时直接进菜单
