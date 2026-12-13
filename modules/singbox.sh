@@ -129,7 +129,9 @@ collect_singbox_params() {
     fi
 
     if [[ -f "$SINGBOX_CERT" ]] && ! openssl x509 -in "$SINGBOX_CERT" -noout -checkhost "$ANYTLS_DOMAIN" >/dev/null 2>&1; then
-        log_warn "证书不覆盖 AnyTLS 域名，请确认证书路径: ${SINGBOX_CERT}"
+        log_error "证书不覆盖 AnyTLS 域名: ${SINGBOX_CERT}"
+        log_error "证书实际覆盖: $(openssl x509 -in "$SINGBOX_CERT" -noout -ext subjectAltName 2>/dev/null | tail -1 | sed 's/^ *//')"
+        return 1
     fi
     log_info "证书路径: ${SINGBOX_CERT}"
 }
@@ -376,6 +378,7 @@ start_singbox() {
         exit 1
     else
         log_error "Sing-Box 服务启动失败，查看日志："
+        log_warn "如果是首次安装，可能是无法访问 GitHub 下载 rule_set"
         journalctl -u sing-box -n 20 --no-pager
         exit 1
     fi
@@ -386,7 +389,7 @@ run_singbox() {
     log_step "========== Sing-Box 安装配置 =========="
     install_singbox || return 1
     generate_singbox_params
-    collect_singbox_params
+    collect_singbox_params || return 1
     generate_singbox_config || return 1
     start_singbox || return 1
     log_info "========== Sing-Box 安装配置完成 =========="
