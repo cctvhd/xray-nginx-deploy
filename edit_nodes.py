@@ -562,10 +562,10 @@ if __name__ == "__main__":
     # --set-slot 走非交互分支，绝不进 curses（脚本流程里调用，没有 tty）
     if "--set-slot" in sys.argv:
         sys.exit(set_slot_cli(sys.argv))
-    if "--table" in sys.argv:
-        curses.wrapper(main)
-    else:
+    if "--wizard" in sys.argv:
         try:
             wizard()
         except (EOFError, KeyboardInterrupt):
             print("已退出，未保存。")
+    else:
+        curses.wrapper(main)
