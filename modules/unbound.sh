@@ -15,9 +15,9 @@ check_unbound_installed() {
 
 get_stack_mode() {
     case "${HW_DUAL_STACK:-ipv4}" in
-        yes|dual|dualstack|ipv4v6) echo "dual" ;;
-        ipv6|v6|ipv6-only)         echo "ipv6" ;;
-        *)                          echo "ipv4" ;;
+        yes|dual|dual-stack|dualstack|ipv4v6) echo "dual" ;;
+        ipv6|v6|ipv6-only)                    echo "ipv6" ;;
+        *)                                     echo "ipv4" ;;
     esac
 }
 
@@ -31,6 +31,18 @@ detect_unbound_stack_mode() {
 }
 
 collect_unbound_stack_mode() {
+    # 系统配置已设置网络类型（state HW_DUAL_STACK）时直接用，不再重复询问
+    local _saved_stack
+    _saved_stack=$(get_state "HW_DUAL_STACK" "")
+    if [[ -n "${_saved_stack}" && "${_saved_stack}" != "unknown" ]]; then
+        HW_DUAL_STACK="$_saved_stack"
+        log_info "Unbound 网络栈模式（读取系统配置）: $(get_stack_mode)"
+        return 0
+    fi
+    if [[ -n "${HW_DUAL_STACK:-}" && "${HW_DUAL_STACK}" != "unknown" ]]; then
+        log_info "Unbound 网络栈模式（读取系统配置）: $(get_stack_mode)"
+        return 0
+    fi
     local detected_stack default_stack stack_choice default_choice
     detected_stack=$(detect_unbound_stack_mode)
     default_stack=$(get_stack_mode)
