@@ -416,7 +416,7 @@ run_firewall_nftables() {
         rm -f "$_bak_table" "$_bak_config"
         return 0
     }
-    trap '_firewall_rollback; exit 129' HUP
+    trap '_firewall_rollback >/dev/null 2>&1; exit 129' HUP  # 断线时终端已断，日志丢弃，先恢复规则
 
     _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack" || { trap - HUP; return 1; }
 
@@ -426,8 +426,8 @@ run_firewall_nftables() {
     read -t 60 -rp "确认新连接正常请输入 y（60 秒无确认自动回滚）: " _ok || true
     if [[ "${_ok,,}" != "y" ]]; then
         log_warn "未确认"
-        _firewall_rollback
-        return 0
+        _firewall_rollback || return 1
+        return 1   # 未确认即本次未应用成功，外层提示执行失败/中断
     fi
     trap - HUP
     rm -f "$_bak_table" "$_bak_config"
