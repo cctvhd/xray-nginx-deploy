@@ -568,5 +568,4 @@ if __name__ == "__main__":
         try:
             wizard()
         except (EOFError, KeyboardInterrupt):
-            print("
-已退出，未保存。")
+            print("已退出，未保存。")
