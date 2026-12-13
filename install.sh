@@ -2130,6 +2130,9 @@ run_menu_action() {
     # 子 shell 隔离：模块内 exit 1 只结束本动作、菜单存活（失败传播不靠
     # 调用方逐处 || return）。子 shell 开头重载 state 变量，因为 save_state
     # 只写文件，父进程内存变量可能是上一个动作之前的旧值。
+    # 父进程先跑一次 load_domain_state：不一致告警靠 _DOMAIN_STATE_WARNED
+    # 进程级去重，子 shell 继承该标记后不会每个动作重复告警。
+    load_domain_state
     ( _load_state_vars; load_domain_state; "$@" ) || {
         log_warn "${name} 执行失败或中断"
         sleep 1
@@ -2774,7 +2777,7 @@ do_client() {
     load_module sync
     sync_before_client_links
     load_module client
-    run_client
+    run_client || { done_return; return 1; }
     done_return
 }
 
@@ -2810,7 +2813,7 @@ _new_subscription_path() {
     sub_name=$(printf '%s' "${machine_name:-server}" | tr -c 'A-Za-z0-9._-' '-')
     sub_name="${sub_name:-server}"
     new_path="/sub-${sub_name}-$(tr -d '-' < /proc/sys/kernel/random/uuid)"
-    save_state "SUBSCRIPTION_PATH" "${new_path}"
+    save_state "SUBSCRIPTION_PATH" "${new_path}" || return 1
     log_info "已生成新订阅路径: ${new_path}"
 }
 
@@ -3223,9 +3226,9 @@ do_reset_client_credentials() {
     _rotate_singbox_credentials
     _rotate_hysteria2_credentials
     _rotate_naive_credentials
-    _new_subscription_path
+    _new_subscription_path || { _credential_reset_incomplete_warn; return 1; }
 
-    do_client
+    do_client || { _credential_reset_incomplete_warn; return 1; }
     save_state "CREDENTIAL_RESET_INCOMPLETE" "0"
 }
 
