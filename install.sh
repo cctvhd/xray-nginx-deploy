@@ -3947,7 +3947,7 @@ manage_auto_upgrade_menu() {
         echo "  2. 关闭自动升级"
         echo "  3. 修改检查间隔"
         echo "  4. 查看最近一次自动升级日志"
-        echo "  q. 返回"
+        echo -e "  ${WHITE}q. 返回${NC}"
         echo ""
         local choice
         read -rp "  请选择: " choice
@@ -4181,7 +4181,7 @@ do_upgrade_menu() {
         echo "  l. 查看最近升级状态/日志"
         echo "  t. 实时跟踪最近一次升级（tail -f）"
         echo "  a. 自动升级设置（每 N 天检查一次）"
-        echo "  q. 返回上一级"
+        echo -e "  ${WHITE}q. 返回上一级${NC}"
         echo ""
         echo "  升级会在 screen 或 nohup 后台运行，SSH 断开不影响任务。"
         echo ""
@@ -4297,7 +4297,7 @@ do_uninstall_menu() {
         echo "  11. 清理 CrowdSec"
         echo "  12. 清理 nftables 防火墙"
         echo "  13. 清理 mosdns-x（DoH 后端，含 DoH 入口）"
-        echo "  q. 返回上一级"
+        echo -e "  ${WHITE}q. 返回上一级${NC}"
         echo ""
         local cleanup_choice
         read -rp "  请选择: " cleanup_choice
@@ -4676,7 +4676,7 @@ do_selinux_mgmt() {
     case "$status" in
         Enforcing)
             echo "  1. 切换到 Permissive 模式"
-            echo "  q. 返回上一级"
+            echo -e "  ${WHITE}q. 返回上一级${NC}"
             echo ""
             read -rp "  请选择 [1/q]: " mgmt_choice
             case "${mgmt_choice:-}" in
@@ -4692,7 +4692,7 @@ do_selinux_mgmt() {
         Permissive)
             if $ports_ok && $bool_ok; then
                 echo "  1. 切换到 Enforcing 模式（策略已就绪）"
-                echo "  q. 返回上一级"
+                echo -e "  ${WHITE}q. 返回上一级${NC}"
                 echo ""
                 read -rp "  请选择 [1/q]: " mgmt_choice
                 case "${mgmt_choice:-}" in
@@ -4707,7 +4707,7 @@ do_selinux_mgmt() {
             else
                 echo "  1. 切换到 Enforcing 模式（策略不完整，不建议）"
                 echo "  2. 先修复缺失的 SELinux 策略再切换"
-                echo "  q. 返回上一级"
+                echo -e "  ${WHITE}q. 返回上一级${NC}"
                 echo ""
                 read -rp "  请选择: " mgmt_choice
                 case "${mgmt_choice:-}" in
@@ -4867,7 +4867,7 @@ menu_category() {
             entry="${_items[$i]}"; name="${entry%%|*}"
             echo -e "  ${WHITE}$((i+1)). ${name}${NC}"
         done
-        echo -e "  ${GRAY}q. 返回主菜单${NC}"
+        echo -e "  ${WHITE}q. 返回主菜单${NC}"
         echo ""
         local choice
         read -rp "  请选择: " choice
@@ -4911,7 +4911,7 @@ menu_component() {
                 echo -e "  ${WHITE}4. 卸载 ${title}${NC}"
             fi
         fi
-        echo -e "  ${GRAY}q. 返回协议服务${NC}"
+        echo -e "  ${WHITE}q. 返回协议服务${NC}"
         echo ""
         local choice
         read -rp "  请选择: " choice
@@ -5021,7 +5021,7 @@ main_menu_loop() {
         echo ""
         echo -e "  ${YELLOW}0  一键安装（全流程）${NC}"
         _menu_print_expanded
-        echo -e "  ${GRAY}q  退出${NC}"
+        echo -e "  ${WHITE}q  退出${NC}"
         echo -e "  ${GRAY}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
         local choice
