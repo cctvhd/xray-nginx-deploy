@@ -4177,11 +4177,9 @@ do_upgrade_menu() {
         upgrade_menu_line 4 "Hysteria2"  hysteria2
         upgrade_menu_line 5 "NaiveProxy" naive
         upgrade_menu_line 6 "mosdns-x"   mosdns
-        echo "  7. 全部升级（仅升级有更新的组件）"
-        echo "  l. 查看最近升级状态/日志"
-        echo "  t. 实时跟踪最近一次升级（tail -f）"
-        echo "  a. 自动升级设置（每 N 天检查一次）"
-        echo -e "  ${WHITE}q. 返回上一级${NC}"
+        _menu_print_row 2 "7. 全部升级（仅升级有更新的组件）" "l. 查看最近升级状态/日志" \
+            "t. 实时跟踪最近一次升级（tail -f）" "a. 自动升级设置（每 N 天检查一次）" \
+            "q. 返回上一级"
         echo ""
         echo "  升级会在 screen 或 nohup 后台运行，SSH 断开不影响任务。"
         echo ""
@@ -4284,20 +4282,11 @@ do_uninstall_menu() {
         clear
         echo ""
         echo -e "${BLUE}================ 清理 / 卸载 ================${NC}"
-        echo "  1. 清理 System 优化"
-        echo "  2. 清理 Unbound"
-        echo "  3. 清理 Nginx"
-        echo "  4. 清理证书 / Cloudflare 配置"
-        echo "  5. 清理 Xray"
-        echo "  6. 清理 Sing-Box"
-        echo "  7. 清理 Hysteria2"
-        echo "  8. 清理 NaiveProxy"
-        echo "  9. 清理 Cloudflare WARP"
-        echo "  10. 清理全部"
-        echo "  11. 清理 CrowdSec"
-        echo "  12. 清理 nftables 防火墙"
-        echo "  13. 清理 mosdns-x（DoH 后端，含 DoH 入口）"
-        echo -e "  ${WHITE}q. 返回上一级${NC}"
+        _menu_print_row 2 "1. 清理 System 优化" "2. 清理 Unbound" "3. 清理 Nginx" \
+            "4. 清理证书 / Cloudflare 配置" "5. 清理 Xray" "6. 清理 Sing-Box" \
+            "7. 清理 Hysteria2" "8. 清理 NaiveProxy" "9. 清理 Cloudflare WARP" \
+            "10. 清理全部" "11. 清理 CrowdSec" "12. 清理 nftables 防火墙" \
+            "13. 清理 mosdns-x（DoH 后端，含 DoH 入口）" "q. 返回上一级"
         echo ""
         local cleanup_choice
         read -rp "  请选择: " cleanup_choice
@@ -4857,13 +4846,15 @@ _menu_run_item() {
 
 # 子菜单选项一行 3 个（与主菜单展开一致），参数为已带编号的标签
 _menu_print_row() {
+    local cols="$1"; shift
     local -a labels=("$@")
+    local width=26; (( cols == 2 )) && width=38
     local i label w pad line="" col=0
     for i in "${!labels[@]}"; do
         label="${labels[$i]}"
         w=$(_menu_disp_width "$label")
-        pad=$((26 - w)); (( pad < 2 )) && pad=2
-        if (( col == 2 )); then
+        pad=$((width - w)); (( pad < 2 )) && pad=2
+        if (( col == cols - 1 )); then
             line+="    ${WHITE}${label}${NC}"
             echo -e "$line"; line=""; col=0
         else
@@ -4889,7 +4880,7 @@ menu_category() {
             _labels+=("$((i+1)). ${name}")
         done
         _labels+=("q. 返回主菜单")
-        _menu_print_row "${_labels[@]}"
+        _menu_print_row 3 "${_labels[@]}"
         echo ""
         local choice
         read -rp "  请选择: " choice
@@ -4931,7 +4922,7 @@ menu_component() {
             fi
         fi
         _labels+=("q. 返回协议服务")
-        _menu_print_row "${_labels[@]}"
+        _menu_print_row 3 "${_labels[@]}"
         echo ""
         local choice
         read -rp "  请选择: " choice
