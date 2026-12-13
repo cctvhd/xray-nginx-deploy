@@ -173,10 +173,10 @@ _hysteria2_apply_resource_limits() {
     save_state "HYSTERIA2_MEM_LIMIT" "$mem_limit"
 }
 
-# 交互设置 hysteria-server 的 CPU/内存限制（主菜单 o 入口）
+# 交互设置 hysteria-server 的 CPU/内存限制（「协议服务 → Hysteria2 → 资源限制」入口）
 set_hysteria2_limits() {
     if ! systemctl list-unit-files hysteria-server.service &>/dev/null; then
-        log_warn "未找到 hysteria-server 服务，请先完成步骤 8（安装 Hysteria2）"
+        log_warn "未找到 hysteria-server 服务，请先完成「协议服务 → Hysteria2 → 安装」"
         return 1
     fi
     local cur_cpu cur_mem
@@ -241,7 +241,7 @@ configure_hysteria2() {
     HY2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
 
     if [[ -z "${HY2_DOMAIN}" ]]; then
-        log_error "Hysteria2 域名未配置，请先执行步骤 4（SSL 证书）添加域名并分配协议"
+        log_error "Hysteria2 域名未配置，请先执行「域名与证书 → 申请证书/配置表」添加域名并分配协议"
         exit 1
     fi
 
@@ -1172,9 +1172,9 @@ HOOK
             declare -F firewall_refresh_from_state >/dev/null 2>&1 \
                 || { declare -F load_module >/dev/null 2>&1 && load_module firewall >/dev/null 2>&1 || true; }
             if declare -F firewall_refresh_from_state >/dev/null 2>&1; then
-                firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动重跑选项 f 更新跳跃段"
+                firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动重跑「安全加固 → nftables 防火墙」更新跳跃段"
             else
-                log_warn "未找到防火墙刷新函数，请手动重跑选项 f 更新跳跃段"
+                log_warn "未找到防火墙刷新函数，请手动重跑「安全加固 → nftables 防火墙」更新跳跃段"
             fi
         else
             log_info "端口跳跃段已变化，但防火墙未配置过，跳过刷新"
@@ -1190,7 +1190,7 @@ HOOK
 change_hysteria2_proxy() {
     local _cfg="/etc/hysteria/config.yaml"
     if [[ ! -s "${_cfg}" ]] || ! command -v hysteria &>/dev/null; then
-        log_warn "Hysteria2 未安装或配置不存在，请先完成步骤 8/13"
+        log_warn "Hysteria2 未安装或配置不存在，请先完成「协议服务 → Hysteria2 → 安装/配置」"
         return 1
     fi
     local _cur_url

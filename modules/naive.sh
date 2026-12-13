@@ -437,8 +437,8 @@ configure_naive() {
     NAIVE_DOMAIN=$(get_state "NAIVE_DOMAIN")
 
     if [[ -z "${NAIVE_DOMAIN}" ]]; then
-        log_error "NaiveProxy 域名未配置，请先执行步骤 4（SSL 证书）添加域名并分配协议"
-        log_error "无法确定 NaiveProxy 域名，请先完成证书申请（步骤 4）"
+        log_error "NaiveProxy 域名未配置，请先执行「域名与证书 → 申请证书/配置表」添加域名并分配协议"
+        log_error "无法确定 NaiveProxy 域名，请先完成证书申请（「域名与证书 → 申请证书/配置表」）"
         return 1
     fi
 

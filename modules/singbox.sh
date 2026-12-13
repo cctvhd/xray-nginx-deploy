@@ -107,7 +107,7 @@ collect_singbox_params() {
     echo ""
 
     if [[ -z "${ANYTLS_DOMAIN:-}" ]]; then
-        log_error "AnyTLS 域名未配置，请先执行步骤 4（SSL 证书）添加域名并分配协议"
+        log_error "AnyTLS 域名未配置，请先执行「域名与证书 → 申请证书/配置表」添加域名并分配协议"
         exit 1
     fi
     log_info "AnyTLS 域名: ${ANYTLS_DOMAIN}"

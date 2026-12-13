@@ -105,7 +105,7 @@ log_step()  { echo -e "${CYAN}[STEP]${NC} $*"; }
 #   +------+--------------+--------------------+
 # ⚠️ 为什么要**画边框**（ASCII 的 + - |，与 edit_nodes.py 一致）：只有空格对齐、没有竖线的
 #    输出，肉眼读起来是「一列列的文本」而不是表格 —— 用户 2026-09-30 的原话是
-#    「我要的是表格」「你这是逗我吗」。他平时在配置表（5→1）里看到的就是这种带框的
+#    「我要的是表格」「你这是逗我吗」。他平时在配置表（「域名与证书 → 申请证书/配置表」第 1 项）里看到的就是这种带框的
 #    ASCII 表，**边框是「这是个表格」的视觉标志**，不是装饰。
 # ⚠️ 为什么不用 printf "%-20s"：printf 按**字符数**补空格，而中文/全角符号在终端
 #    占 2 列 —— 表头（多为中文）与数据行（多为 ASCII）从第二列起就差几个字符，
@@ -115,7 +115,7 @@ log_step()  { echo -e "${CYAN}[STEP]${NC} $*"; }
 # 依赖 python3（配置表编辑器 edit_nodes.py 本就要求它）。
 # ⚠️ modules/cert.sh 顶部有一份 `declare -F render_table || ...` 的**同实现兜底**，
 #    改这里必须同步改那里：install.sh 与模块是两条独立更新通道，模块可能比
-#    install.sh 新（curl 模式每次拉 / 菜单 s 同步），那时模块调不到本函数会报
+#    install.sh 新（curl 模式每次拉 / 「维护 → 同步模块」同步），那时模块调不到本函数会报
 #    `render_table: command not found`，整张表变成一行报错（2026-09-30 实机踩到）。
 render_table() {
     local _spec="$1"
@@ -955,7 +955,7 @@ _migrate_xray_proto_v1_to_v2() {
 #   _D_ALL _D_CDN _D_DIRECT
 #   _D_C_XHTTP _D_C_GRPC _D_C_REALITY _D_C_XHTTP_REALITY
 #   _D_C_SINGBOX _D_C_HYSTERIA2 _D_C_NAIVE        （空格分隔；无候选 = 空串）
-# 规则 1（2026-10-02）：只有主菜单 5 的子选项 1/3 能**修改**域名分配；
+# 规则 1（2026-10-02）：只有「域名与证书 → 申请证书/配置表」子选项 1/3 能**修改**域名分配；
 #   nginx/xray/client/启动自愈一律只读。故这里只算，持久化交给 rebuild_protocol_domains。
 # ⚠️ 循环变量一律 local：bash 动态作用域会污染调用方同名变量（本文件已有先例）。
 _derive_domain_vars() {
@@ -1008,14 +1008,14 @@ _pick_protocol_primary() {
     printf '%s\n' "${_cands[-1]}"
 }
 
-# ── 只读派生（非菜单 5 路径用）：算到内存 + 一次性告警，**绝不写 state** ──
-# 规则 1：状态丢失后不再自动「自愈」回 state —— 那是域名分配，只能由 5→1/5→3 做。
+# ── 只读派生（非配置表路径用）：算到内存 + 一次性告警，**绝不写 state** ──
+# 规则 1：状态丢失后不再自动「自愈」回 state —— 那是域名分配，只能由 「域名与证书 → 申请证书/配置表」第 1 项/「域名与证书 → 申请证书/配置表」第 3 项 做。
 _DOMAIN_READONLY_WARNED=""
 _domain_state_readonly_warn() {
     [[ -n "$_DOMAIN_READONLY_WARNED" ]] && return 0
     _DOMAIN_READONLY_WARNED=1
     log_warn "域名分配以配置表为准：本次仅按注册表把派生值算到内存，**未写 state**"
-    log_warn "  如需持久化/修复派生（例如 state 缺域名），请到主菜单 5→1（或 5→3）重跑一次"
+    log_warn "  如需持久化/修复派生（例如 state 缺域名），请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重跑一次"
 }
 _domain_state_readonly_refresh() {
     _derive_domain_vars
@@ -1077,7 +1077,7 @@ rebuild_protocol_domains() {
 }
 
 # ── 域名分配变更 → 级联重建相关产物（通用，不含任何具体域名）────
-# 由 modules/cert.sh refresh_domain_assignments（5→3 改表）与
+# 由 modules/cert.sh refresh_domain_assignments（「域名与证书 → 申请证书/配置表」第 3 项改表）与
 # apply_reality_sni_changes（SNI 来源切换）调用。
 # 用法: regen_after_domain_change [--sni-only] <changed-slot>...
 #   --sni-only    SNI 来源切换专用：只重建 nginx / xray / 订阅，**跳过 Unbound**
@@ -1090,13 +1090,13 @@ rebuild_protocol_domains() {
 #   hysteria2     → 重拷 letsencrypt 证书 + 伪装目录跟随新域 + 重启
 #   grpc          → 无服务端产物，仅交给下方 nginx+订阅
 #   任一变化      → do_conf_nginx 全量重建（SNI map/servers/伪装 webroot），再 do_client
-# 全程守卫"服务已配置 + state 参数齐 → 无交互重建；缺则打印需手动跑的主菜单键"。
+# 全程守卫"服务已配置 + state 参数齐 → 无交互重建；缺则打印需手动跑的菜单入口"。
 # 函数自身不做 diff；是否触发由调用方决定。
 regen_after_domain_change() {
     # --sni-only：SNI 来源切换（Reality 自建↔借公共）专用。该切换**不改**
     # DIRECT_DOMAINS / CDN_DOMAINS（已活机验证：_build_own_domain_zones 输出逐字节不变），
     # 故不该牵动 Unbound；本模式只重建 nginx / xray / 客户端订阅。
-    # 不带该参数（= 主菜单 5→3 改表后的级联）保持原行为，Unbound 照常刷新。
+    # 不带该参数（= 「域名与证书 → 申请证书/配置表」第 3 项 改表后的级联）保持原行为，Unbound 照常刷新。
     local _sni_only=0
     if [[ "${1:-}" == "--sni-only" ]]; then _sni_only=1; shift; fi
     local slot
@@ -1122,25 +1122,25 @@ regen_after_domain_change() {
             && _regen_xray_from_state; then
             log_info "已重建: Xray config"
         else
-            manual+=("Xray（主菜单 x 重新配置，或 11 配置）")
+            manual+=("Xray（「协议服务 → Xray → 重新配置」，或配置）")
         fi
     fi
     if (( do_singbox )); then
         if [[ "$(get_step CONF_SINGBOX)" == "1" ]]; then
             # 配置过的机器非交互，仅末尾一次按回车；失败不中断整个级联
             do_conf_singbox && log_info "已重建: Sing-Box config" \
-                || log_warn "Sing-Box 重建失败，请手动运行主菜单 12"
+                || log_warn "Sing-Box 重建失败，请手动运行「协议服务 → Sing-Box → 配置」"
         else
-            manual+=("Sing-Box（主菜单 12 配置，或 g 重新配置）")
+            manual+=("Sing-Box（「协议服务 → Sing-Box → 配置」，或重新配置）")
         fi
     fi
     if (( do_naive )); then
         if [[ "$(get_step CONF_NAIVE)" == "1" ]]; then
             # 配置过的机器非交互，仅末尾一次按回车；失败不中断整个级联
             do_conf_naive && log_info "已重建: NaiveProxy config" \
-                || log_warn "NaiveProxy 重建失败，请手动运行主菜单 14"
+                || log_warn "NaiveProxy 重建失败，请手动运行「协议服务 → NaiveProxy → 配置」"
         else
-            manual+=("NaiveProxy（主菜单 14 配置，或 i 重新配置）")
+            manual+=("NaiveProxy（「协议服务 → NaiveProxy → 配置」，或重新配置）")
         fi
     fi
     if (( do_hyst )); then
@@ -1148,14 +1148,14 @@ regen_after_domain_change() {
             && _regen_hysteria2_cert; then
             log_info "已重建: Hysteria2 证书并重启服务"
         else
-            manual+=("Hysteria2（主菜单 13 配置，或 h 重新配置）")
+            manual+=("Hysteria2（「协议服务 → Hysteria2 → 配置」，或重新配置）")
         fi
     fi
 
     # 2) Nginx 全量重建（含 SNI map / servers / 伪装 webroot）；失败不中断整个级联
     if [[ "$(get_step CONF_NGINX)" == "1" ]] || command -v nginx &>/dev/null; then
         do_conf_nginx && log_info "已重建: Nginx 配置并 reload" \
-            || log_warn "Nginx 重建失败，请手动运行主菜单 10"
+            || log_warn "Nginx 重建失败，请手动运行「协议服务 → Nginx → 配置」"
     else
         log_warn "Nginx 未配置，跳过 nginx 全量重建"
     fi
@@ -1168,9 +1168,9 @@ regen_after_domain_change() {
         load_module unbound
         if declare -F refresh_unbound_generated_config >/dev/null; then
             refresh_unbound_generated_config && log_info "已重建: Unbound 自有域名解析" \
-                || log_warn "Unbound 刷新失败，请手动运行主菜单 3 → 4（仅刷新域名配置）"
+                || log_warn "Unbound 刷新失败，请手动运行「系统准备 → Unbound」第 4 项（仅刷新域名配置）"
         else
-            manual+=("Unbound（主菜单 3 → 4 仅刷新域名配置）")
+            manual+=("Unbound（「系统准备 → Unbound」第 4 项仅刷新域名配置）")
         fi
     fi
 
@@ -1179,7 +1179,7 @@ regen_after_domain_change() {
     if [[ "$(get_step CONF_XRAY)" == "1" || "$(get_step CONF_SINGBOX)" == "1" || \
           "$(get_step CONF_HYSTERIA2)" == "1" || "$(get_step CONF_NAIVE)" == "1" ]]; then
         do_client && log_info "已重建: 客户端订阅" \
-            || log_warn "客户端订阅重建失败，请手动运行主菜单 a"
+            || log_warn "客户端订阅重建失败，请手动运行「客户端订阅 → 生成客户端链接」"
     else
         log_warn "无任何协议已配置，跳过客户端订阅重建"
     fi
@@ -1212,7 +1212,7 @@ _regen_xray_from_state() {
     fi
     if (( ${#_missing[@]} > 0 )); then
         log_warn "Xray state 缺关键字段: ${_missing[*]}，已跳过自动重建（避免误轮换凭据）"
-        log_warn "请手动运行主菜单 x（重新配置 Xray）补全后重建"
+        log_warn "请手动运行「协议服务 → Xray → 重新配置」补全后重建"
         return 1
     fi
 
@@ -1303,7 +1303,7 @@ _domain_state_inconsistent_warn() {
     [[ -n "$_DOMAIN_STATE_WARNED" ]] && return 0
     _DOMAIN_STATE_WARNED=1
     log_warn "state 与派生不一致：$1 为空，但 $2=$3 有值"
-    log_warn "  本次仅在内存里按 PRIMARY 兜底，**未写 state**；请到主菜单 5→1（或 5→3）重跑以重建派生"
+    log_warn "  本次仅在内存里按 PRIMARY 兜底，**未写 state**；请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重跑以重建派生"
 }
 
 load_domain_state() {
@@ -1321,7 +1321,7 @@ load_domain_state() {
     REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
     # 规则 1（2026-10-02）：本函数是 nginx/xray/client 的**公共读路径 → 只读**。
     # state 半损（*_DOMAIN 空、DOMAIN_PRIMARY_* 有值）时只把 PRIMARY 值兜到内存，
-    # **不写 state**；唯一合规写入点是主菜单 5 的子选项 1/3。若在此写回，会把 5→1
+    # **不写 state**；唯一合规写入点是「域名与证书 → 申请证书/配置表」子选项 1/3。若在此写回，会把「域名与证书 → 申请证书/配置表」第 1 项
     # 「清空某行 → 摘标签 → rebuild 清 PRIMARY」的删除结果又填回来。
     if [[ -z "${REALITY_DOMAIN:-}" ]]; then
         local _primary_reality
@@ -1419,7 +1419,7 @@ load_module() {
             source "$cached_path"
         else
             if [[ -f "$cached_path" ]]; then
-                log_warn "下载 ${module}.sh 失败，使用缓存（可能过期；若随后出错请重跑并选择 s 同步）"
+                log_warn "下载 ${module}.sh 失败，使用缓存（可能过期；若随后出错请重跑并选择「维护 → 同步模块」）"
                 source "$cached_path"
             else
                 log_error "下载 ${module}.sh 失败且无缓存可用，无法继续"
@@ -1602,13 +1602,13 @@ _sync_cert_state() {
 
     $cert_ok || return 0
 
-    # 规则 1（2026-10-02）：域名分配只能由主菜单 5 的子选项 1/3 写。
+    # 规则 1（2026-10-02）：域名分配只能由「域名与证书 → 申请证书/配置表」子选项 1/3 写。
     # 这里曾把 domain_map.conf 的四个值 + 三份域名清单写回 state（= 启动自愈）；
-    # 现在只做**只读兜底**（函数末尾的赋内存），并提示去 5→1，不再写域名分配族。
+    # 现在只做**只读兜底**（函数末尾的赋内存），并提示去「域名与证书 → 申请证书/配置表」第 1 项，不再写域名分配族。
     # ⚠️ INST_CERT=1 不属于域名分配族，保留写入（否则每次启动都会重复走证书流程）。
     if [[ -n "${xhttp}${grpc}${reality}${anytls}" ]]; then
         log_warn "state 缺域名分配（domain_map.conf 里有: ${xhttp:-}${grpc:+ $grpc}${reality:+ $reality}${anytls:+ $anytls}）"
-        log_warn "  已只读兜底到内存，**未写 state**；请到主菜单 5→1（或 5→3）按配置表重建"
+        log_warn "  已只读兜底到内存，**未写 state**；请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）按配置表重建"
     fi
     log_info "已自动同步证书状态（检测到有效的 Let's Encrypt 证书）"
 
@@ -1746,10 +1746,10 @@ ENV
     _sync_inst_state
 
     # ── 旧格式 state 检测（规则 1：本路径**只读** —— 不迁移、不写任何域名分配）──
-    # 协议标签 v1→v2 迁移只随 rebuild_protocol_domains（主菜单 5 的子选项 1/3）跑；
-    # 旧机器升级后手动进一次 5→1 重建即可（表在磁盘上，不会丢）。
+    # 协议标签 v1→v2 迁移只随 rebuild_protocol_domains（「域名与证书 → 申请证书/配置表」子选项 1/3）跑；
+    # 旧机器升级后手动进一次「域名与证书 → 申请证书/配置表」第 1 项 重建即可（表在磁盘上，不会丢）。
     # 守卫：仅当 DOMAIN_REGISTRY 为空 **且** 任一 *_DOMAIN 标量键非空时才告警 ——
-    # 菜单 u 全清之后标量键也为空，不得误报。
+    # 「维护 → 卸载/清理」全清之后标量键也为空，不得误报。
     if [[ -z "$(get_state "DOMAIN_REGISTRY")" ]]; then
         local _any_scalar=""
         for _k in XHTTP_DOMAIN GRPC_DOMAIN REALITY_DOMAIN XHTTP_REALITY_DOMAIN \
@@ -1758,7 +1758,7 @@ ENV
         done
         if [[ -n "$_any_scalar" ]]; then
             log_warn "检测到旧格式 state：无 DOMAIN_REGISTRY，但 ${_any_scalar} 非空"
-            log_warn "  本流程**不迁移、不写任何域名分配**（规则 1）。请到主菜单 5→1 重跑一次："
+            log_warn "  本流程**不迁移、不写任何域名分配**（规则 1）。请到「域名与证书 → 申请证书/配置表」第 1 项 重跑一次："
             log_warn "  表内容会被重新注册为注册表并派生各槽域名（表在磁盘上，不会丢）"
         fi
     fi
@@ -2170,7 +2170,7 @@ do_inst_unbound() {
     UNBOUND_SERVICE_NAME=$(get_state "UNBOUND_SERVICE_NAME")
 
     if [[ -z "$(get_state "ALL_DOMAINS")" ]]; then
-        log_info "提示：尚未申请证书，域名解析配置将在步骤 5 完成后自动更新"
+        log_info "提示：尚未申请证书，域名解析配置将在「域名与证书 → 申请证书/配置表」完成后自动更新"
     fi
 
     run_unbound
@@ -2214,7 +2214,7 @@ do_inst_cert() {
     load_module cert
     run_cert
 
-    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由主菜单 5 的
+    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
     # 子选项 1/3 写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
     save_state "CDN_DOMAINS"    "${CDN_DOMAINS[*]:-}"
@@ -2253,7 +2253,7 @@ do_inst_xray() {
     install_xray
     save_state "INST_XRAY" "1"
 
-    log_info "Xray 安装完成，请继续执行步骤 11"
+    log_info "Xray 安装完成，请继续执行「协议服务 → Xray → 配置」"
     done_return
 }
 
@@ -2277,7 +2277,7 @@ do_inst_singbox() {
     install_singbox
     save_state "INST_SINGBOX" "1"
 
-    log_info "Sing-Box 安装完成，请继续执行步骤 12"
+    log_info "Sing-Box 安装完成，请继续执行「协议服务 → Sing-Box → 配置」"
     done_return
 }
 
@@ -2340,7 +2340,7 @@ do_inst_mosdns() {
     # 入口要写进 nginx.conf 的 SNI map，没有 Nginx 配了也白配。
     if ! command -v nginx &>/dev/null; then
         log_warn "未检测到 Nginx，DoH 入口无法生效（mosdns-x 本体仍会安装并启动）"
-        log_warn "  先完成步骤 4（安装 Nginx）与步骤 5（申请 SSL 证书）再回来配入口"
+        log_warn "  先完成「协议服务 → Nginx → 安装」与「域名与证书 → 申请证书/配置表」再回来配入口"
     fi
     if [[ -z "$(get_state 'DOMAIN_REGISTRY' '')" ]]; then
         log_warn "配置表里还没有已注册域名，DoH 入口需要证书 + 一个 443 SNI 空闲的域"
@@ -2353,7 +2353,7 @@ do_inst_mosdns() {
 
 do_conf_nginx() {
     if [[ "$(get_step INST_NGINX)" != "1" ]] && ! command -v nginx &>/dev/null; then
-        log_warn "请先完成步骤 4（安装 Nginx）"
+        log_warn "请先完成「协议服务 → Nginx → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2366,7 +2366,7 @@ do_conf_nginx() {
     find /etc/letsencrypt/live -name 'fullchain.pem' -quit 2>/dev/null | grep -q . && cert_ready=true
 
     if ! $cert_ready; then
-        log_warn "未检测到有效 SSL 证书，请先完成步骤 5（申请 SSL 证书）"
+        log_warn "未检测到有效 SSL 证书，请先完成「域名与证书 → 申请证书/配置表」"
         done_return
         return
     fi
@@ -2402,12 +2402,12 @@ do_conf_nginx() {
         [[ -z "${XHTTP_DOMAIN:-}" ]] && log_warn "  XHTTP_DOMAIN 为空"
         [[ -z "${GRPC_DOMAIN:-}"  ]] && log_warn "  GRPC_DOMAIN  为空"
         # 规则 1：本路径**只读派生**（算到内存、只告警一次、不写 state）。
-        # 持久化/修复派生只能由主菜单 5 的子选项 1/3 做。
+        # 持久化/修复派生只能由「域名与证书 → 申请证书/配置表」子选项 1/3 做。
         _domain_state_readonly_refresh
         # 修复后复查：若仍为空说明 DOMAIN_REGISTRY 本身未初始化
         if [[ ${#CDN_DOMAINS[@]} -gt 0 && -z "${XHTTP_DOMAIN:-}" ]]; then
             log_error "自动修复失败：CDN_DOMAINS 非空但 XHTTP_DOMAIN 仍为空。"
-            log_warn  "请到主菜单 5→1（配置域名表）重跑一次以按表重建派生"
+            log_warn  "请到「域名与证书 → 申请证书/配置表」第 1 项（配置域名表）重跑一次以按表重建派生"
             done_return
             return
         fi
@@ -2473,7 +2473,7 @@ refresh_nginx_after_xray() {
 
 do_conf_xray() {
     if [[ "$(get_step INST_XRAY)" != "1" ]] && ! command -v xray &>/dev/null; then
-        log_warn "请先完成步骤 6（安装 Xray）"
+        log_warn "请先完成「协议服务 → Xray → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2482,7 +2482,7 @@ do_conf_xray() {
     fi
 
     if [[ "$(get_step CONF_NGINX)" != "1" ]] && ! command -v nginx &>/dev/null; then
-        log_warn "建议先完成步骤 10（配置 Nginx）"
+        log_warn "建议先完成「协议服务 → Nginx → 配置」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2540,7 +2540,7 @@ do_conf_xray() {
     save_state "REALITY_DEST"          "${REALITY_DEST:-}"
     save_state "REALITY_SNI"           "${REALITY_SERVER_NAMES[0]:-}"
     save_state "XHTTP_REALITY_SNI"     "${XHTTP_REALITY_SNI:-}"
-    # 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" —— *_DOMAIN 是配置表派生值，只有 5 链能写
+    # 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" —— *_DOMAIN 是配置表派生值，只有配置表流程能写
     # ── BUG FIX：保存完整 serverNames 数组供 nginx 生成 SNI map 使用 ──
     save_state "REALITY_SERVER_NAMES"  "${REALITY_SERVER_NAMES[*]:-}"
     save_state "REALITY_SHORT_ID"      "${REALITY_SHORT_IDS[0]:-}"
@@ -2555,7 +2555,7 @@ do_conf_xray() {
 
 do_conf_singbox() {
     if [[ "$(get_step INST_SINGBOX)" != "1" ]] && ! command -v sing-box &>/dev/null; then
-        log_warn "请先完成步骤 7（安装 Sing-Box）"
+        log_warn "请先完成「协议服务 → Sing-Box → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2564,13 +2564,13 @@ do_conf_singbox() {
     fi
 
     if [[ "$(get_step INST_CERT)" != "1" ]]; then
-        log_warn "建议先完成步骤 5（申请 SSL 证书）"
+        log_warn "建议先完成「域名与证书 → 申请证书/配置表」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
 
     if [[ "$(get_step CONF_NGINX)" != "1" ]]; then
-        log_info "提示：Nginx 尚未配置（步骤 10），443 SNI 分流暂不可用；"
+        log_info "提示：Nginx 尚未配置（「协议服务 → Nginx → 配置」），443 SNI 分流暂不可用；"
         log_info "      Sing-Box 本身可正常启动，待 Nginx 配置完成后流量即自动接通。"
     fi
 
@@ -2614,13 +2614,13 @@ _rebuild_subscription_if_exists() {
     if run_client; then
         log_info "客户端订阅已同步重建"
     else
-        log_warn "订阅重建失败，请手动运行主菜单 a 生成客户端链接"
+        log_warn "订阅重建失败，请手动运行「客户端订阅 → 生成客户端链接」"
     fi
 }
 
 do_conf_hysteria2() {
     if [[ "$(get_step INST_HYSTERIA2)" != "1" ]] && ! command -v hysteria &>/dev/null; then
-        log_warn "请先完成步骤 8（安装 Hysteria2）"
+        log_warn "请先完成「协议服务 → Hysteria2 → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2629,7 +2629,7 @@ do_conf_hysteria2() {
     fi
 
     if [[ "$(get_step INST_CERT)" != "1" ]]; then
-        log_warn "建议先完成步骤 5（申请 SSL 证书）"
+        log_warn "建议先完成「域名与证书 → 申请证书/配置表」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2656,7 +2656,7 @@ do_conf_hysteria2() {
 
 do_set_hysteria2_limits() {
     if [[ "$(get_step INST_HYSTERIA2)" != "1" ]] && ! command -v hysteria &>/dev/null; then
-        log_warn "请先完成步骤 8（安装 Hysteria2）"
+        log_warn "请先完成「协议服务 → Hysteria2 → 安装」"
         return
     fi
     load_module hysteria2
@@ -2694,7 +2694,7 @@ do_reconf_hysteria2() {
 
 do_conf_naive() {
     if [[ "$(get_step INST_NAIVE)" != "1" ]] && ! command -v caddy-naive &>/dev/null; then
-        log_warn "请先完成步骤 9（安装 NaiveProxy）"
+        log_warn "请先完成「协议服务 → NaiveProxy → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2703,7 +2703,7 @@ do_conf_naive() {
     fi
 
     if [[ "$(get_step INST_CERT)" != "1" ]]; then
-        log_warn "建议先完成步骤 5（申请 SSL 证书）"
+        log_warn "建议先完成「域名与证书 → 申请证书/配置表」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -3629,9 +3629,9 @@ upgrade_compiled_component() {
                 # 1 核机器不在后台自动编译：这里跑在 screen/nohup 后台任务里，
                 # read 拿不到输入（screen 里看不见、nohup 下直接失败，set -e
                 # 还会让整个任务 FAILED）。直接跳过，如确需编译请在前台
-                # 用主菜单 9（安装 NaiveProxy）重新安装。
+                # 用「协议服务 → NaiveProxy → 安装」重新安装。
                 log_warn "预编译包不可用，1 核机器不在后台自动编译 Caddy+forwardproxy"
-                log_warn "如确需编译，请在前台运行主菜单 9（安装 NaiveProxy）"
+                log_warn "如确需编译，请在前台运行「协议服务 → NaiveProxy → 安装」"
                 log_info "已跳过 NaiveProxy 升级（当前版本保持不变）"
                 save_state "INST_NAIVE" "1"
                 return 0
@@ -3981,7 +3981,7 @@ upgrade_job_initial_feedback() {
     echo ""
     echo "  实时跟踪: tail -f ${log_file}"
     echo "  快速查询: cat ${status_file}"
-    echo "  菜单跟踪: 主菜单 → v → t（实时跟踪，Ctrl+C 仅退出查看）"
+    echo "  菜单跟踪: 「升级组件 → t 实时跟踪」（实时跟踪，Ctrl+C 仅退出查看）"
     echo ""
     echo -e "${BLUE}---------------- 当前日志（最后 20 行）----------------${NC}"
     if [[ -f "$log_file" ]]; then
@@ -4306,7 +4306,7 @@ run_full_install_flow() {
 
     load_module cert
     run_cert
-    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由主菜单 5 的
+    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
     # 子选项 1/3 写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
     save_state "CDN_DOMAINS"    "${CDN_DOMAINS[*]:-}"
@@ -4428,7 +4428,7 @@ run_full_install_flow() {
     sync_refresh_nginx_routes "Sing-Box"
 
     # SELinux 策略收尾：nginx 及全部服务配置已完成，重新发现 nginx 端口并补全标签。
-    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部配置完成后由用户通过菜单 p 手动开）。
+    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部配置完成后由用户通过「系统准备 → SELinux 管理」手动开）。
     load_module system >/dev/null 2>&1 || true
     declare -F setup_selinux_policy >/dev/null 2>&1 && setup_selinux_policy || true
 
@@ -4495,9 +4495,9 @@ do_reconf_nginx() {
 	if [[ "$mismatch" -eq 1 ]]; then
 		log_warn "━━━ 内部端口不一致，Nginx 无法正确转发请求 ━━━"
 		log_warn "需要重新配置 Xray / Sing-Box 以对齐端口，否则相关协议无法工作"
-		log_warn "请从主菜单依次执行："
-		log_warn "  x → 重新配置 Xray"
-		log_warn "  g → 重新配置 Sing-Box（如已安装）"
+		log_warn "请依次执行："
+		log_warn "  「协议服务 → Xray → 重新配置」"
+		log_warn "  「协议服务 → Sing-Box → 重新配置」（如已安装）"
 		done_return
 	fi
 }
@@ -4519,7 +4519,7 @@ do_reconf_xray() {
 	save_state "REALITY_DEST"         ""
 	save_state "REALITY_SNI"          ""
 	save_state "XHTTP_REALITY_SNI"    ""
-	# 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" "" —— 菜单 x 不得清空表里分配的域名
+	# 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" "" —— Xray 重新配置不得清空表里分配的域名
 	save_state "REALITY_SERVER_NAMES" ""
 	save_state "REALITY_SHORT_ID"     ""
 	save_state "REALITY_SHORT_IDS"    ""
