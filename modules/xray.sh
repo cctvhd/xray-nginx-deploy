@@ -12,7 +12,9 @@
 install_xray() {
     log_step "安装 Xray（官方脚本）..."
 
-    bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
+    local _s
+    _s=$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh) || { log_error "下载 Xray 安装脚本失败"; return 1; }
+    bash -c "$_s" @ install
 
     if ! command -v xray &>/dev/null; then
         log_error "Xray 安装失败"
@@ -496,7 +498,7 @@ _reality_pick_target_list() {
             local _custom
             if [[ "$_kind" == "xhttp" ]]; then
                 read -rp "输入自定义借用站点（domain，不含 :443）: " _custom
-                [[ -n "$_custom" ]] || { log_warn "未输入站点，本次不改动该槽"; return 1; }
+                [[ "$_custom" =~ ^[A-Za-z0-9.-]+$ ]] || { log_warn "站点格式无效（仅字母/数字/点/连字符），本次不改动该槽"; return 1; }
                 if [[ -n "$_peer" && "$_custom" == "$_peer" ]]; then
                     log_warn "自定义站点 ${_custom} 已被另一个 Reality 槽占用；本次不改动该槽"
                     return 1
@@ -504,13 +506,25 @@ _reality_pick_target_list() {
                 XHTTP_REALITY_SNI="$_custom"
             else
                 read -rp "输入自定义 dest（格式 domain:443）: " _custom
-                [[ -n "$_custom" ]] || { log_warn "未输入站点，本次不改动该槽"; return 1; }
+                [[ "$_custom" =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || { log_warn "dest 格式无效（应为 主机:数字端口），本次不改动该槽"; return 1; }
                 if [[ -n "$_peer" && "${_custom%%:*}" == "$_peer" ]]; then
                     log_warn "自定义站点 ${_custom%%:*} 已被另一个 Reality 槽占用；本次不改动该槽"
                     return 1
                 fi
                 REALITY_DEST="$_custom"
                 read -rp "输入 serverName（多个用空格分隔）: " -a REALITY_SERVER_NAMES
+                local _sn_ok=() _sn_one
+                for _sn_one in "${REALITY_SERVER_NAMES[@]}"; do
+                    [[ "$_sn_one" =~ ^[A-Za-z0-9.-]+$ ]] && _sn_ok+=("$_sn_one")
+                done
+                REALITY_SERVER_NAMES=("${_sn_ok[@]}")
+                # 去重（保持原顺序），与地区选择路径一致
+                local -A _seen=(); local -a _dedup=()
+                for _sn_one in "${REALITY_SERVER_NAMES[@]}"; do
+                    [[ -n "${_seen[$_sn_one]:-}" ]] && continue
+                    _seen["$_sn_one"]=1; _dedup+=("$_sn_one")
+                done
+                REALITY_SERVER_NAMES=("${_dedup[@]}")
             fi
             return 0 ;;
         *) _region=eu ;;
@@ -542,7 +556,8 @@ _reality_pick_target_list() {
     done
     local dest_choice
     read -rp "请选择 [1-${#_kept[@]}，默认1]: " dest_choice
-    local _di=$(( ${dest_choice:-1} - 1 ))
+    [[ "$dest_choice" =~ ^[0-9]+$ ]] || dest_choice=1
+    local _di=$(( dest_choice - 1 ))
     (( _di < 0 || _di >= ${#_kept[@]} )) && _di=0
     _ln="${_kept[$_di]}"
     _station="${_ln%%|*}"
@@ -1272,7 +1287,8 @@ collect_reality_params() {
                 for _sn2 in "${REALITY_SERVER_NAMES[@]:1}"; do echo "  ${_i}. ${_sn2}"; (( _i++ )); done
                 echo "  （默认 1：${REALITY_SERVER_NAMES[1]}）"
                 read -rp "请选择 [1-$(( _npool - 1 ))，默认1]: " _sni_choice
-                local _sni_idx=$(( ${_sni_choice:-1} - 1 ))
+                [[ "$_sni_choice" =~ ^[0-9]+$ ]] || _sni_choice=1
+                local _sni_idx=$(( _sni_choice - 1 ))
                 (( _sni_idx < 0 || _sni_idx >= _npool - 1 )) && _sni_idx=0
                 XHTTP_REALITY_SNI="${REALITY_SERVER_NAMES[$(( _sni_idx + 1 ))]}"
                 log_info "vless-xhttp-reality SNI 设为: ${XHTTP_REALITY_SNI}"
@@ -1389,7 +1405,7 @@ generate_xray_config() {
     # 端口占用检查：Xray 的 5 个入站端口被别的进程占了，服务必然启动失败；
     # 提前拦截，别等到 restart 才报错。正在跑的 xray 自己占着是正常的（重配时
     # 重启会替换它），要排除。
-    local _xray_ports="8300 8310 8320 8325 4431"
+    local _xray_ports="8300 8310 8320 8325 4431 4432"
     local _p _xray_listener
     for _p in ${_xray_ports}; do
         _xray_listener=$(ss -tlnp 2>/dev/null | grep -E ":${_p}([[:space:]]|$)" | grep -v '"xray"' || true)
@@ -1403,7 +1419,9 @@ generate_xray_config() {
 
     # PROXY 头开关：每次生成从 state 读最新值（不覆盖用户 config.env 设置）
     DECOY_SELF_PROXY_PROTOCOL=$(get_state "DECOY_SELF_PROXY_PROTOCOL" "0")
-    local _conf_path="${OUT_DIR:-/usr/local/etc/xray}/config.json"
+    local _real_conf="${OUT_DIR:-/usr/local/etc/xray}/config.json"
+    local _tmp_dir; _tmp_dir=$(mktemp -d)
+    local _conf_path="${_tmp_dir}/config.json"
 
     # 读取延迟档位参数（无 state 时使用中延迟默认值）
     if declare -F load_latency_params &>/dev/null; then
@@ -1480,8 +1498,9 @@ generate_xray_config() {
         #    （客户端真正会发的 SNI）+ 443 的兜底作为防御保留，防旧 state
         #    残留的回环值与其它写入路径污染。与 xhttp 槽那份（直接用
         #    XHTTP_REALITY_SNI）保持同一写法。
-        local _rdest_host="${REALITY_DEST%%:*}"
-        local _rdest_port="${REALITY_DEST##*:}"
+        local _rdest_host="${REALITY_DEST:-}"; _rdest_host="${_rdest_host%%:*}"
+        local _rdest_port="${REALITY_DEST:-}"; _rdest_port="${_rdest_port##*:}"
+        [[ "$_rdest_port" =~ ^[0-9]+$ ]] || _rdest_port=443
         if [[ -z "$_rdest_host" || "$_rdest_host" == "127.0.0.1" || "$_rdest_host" == "localhost" ]]; then
             _rdest_host="${REALITY_SERVER_NAMES[0]:-}"
             _rdest_port=443
@@ -1643,7 +1662,7 @@ XHTTPIN
     fi
 
     local warp_outbound
-    warp_outbound=$(_build_warp_outbound_json)
+    warp_outbound=$(_build_warp_outbound_json) || return 1
 
     # queryStrategy 官方只接受 UseIP | UseIPv4 | UseIPv6 | UseSystem；
     # 旧值 UseIPv4v6 / UseIPv6v4 均无效（xray -test 不报错、静默按默认跑）。
@@ -1889,9 +1908,14 @@ CONF
     # 生成器以后不管从哪来域名（自己的、借来的第三方、用户手输的），都必须
     # 经过 _xray_route_domains；这里再扫一遍刚生成的 config.json，裸域名
     # （子串匹配）直接报错退出，旧配置不动、不重启、不生效。
-    if ! python3 - "$_conf_path" << 'PYEOF'
+    local _py_rc=0
+    python3 - "$_conf_path" << 'PYEOF' || _py_rc=$?
 import json, sys
-cfg = json.load(open(sys.argv[1]))
+try:
+    cfg = json.load(open(sys.argv[1]))
+except Exception as e:
+    print("JSON 解析失败: " + str(e), file=sys.stderr)
+    sys.exit(2)
 bad = []
 def check(entries, where):
     for e in entries or []:
@@ -1905,10 +1929,24 @@ if bad:
     print("裸域名（无前缀，子串匹配）: " + "; ".join(bad), file=sys.stderr)
     sys.exit(1)
 PYEOF
-    then
-        log_error "Xray 配置里有裸域名匹配项，拒绝生效"
+    if [[ $_py_rc -ne 0 ]]; then
+        if [[ $_py_rc -eq 2 ]]; then
+            log_error "Xray 配置 JSON 解析失败，拒绝生效（旧配置未动）"
+        else
+            log_error "Xray 配置里有裸域名匹配项，拒绝生效（旧配置未动）"
+        fi
+        rm -rf "$_tmp_dir"
         return 1
     fi
+    if command -v xray >/dev/null 2>&1 && ! xray run -test -config "$_conf_path" >/dev/null 2>&1; then
+        log_error "Xray 临时配置校验失败，拒绝生效（旧配置未动）"
+        rm -rf "$_tmp_dir"
+        return 1
+    fi
+    mkdir -p "$(dirname "$_real_conf")"
+    [[ -f "$_real_conf" ]] && cp -a "$_real_conf" "${_real_conf}.bak"
+    mv "$_conf_path" "$_real_conf"
+    rm -rf "$_tmp_dir"
 
     log_info "Xray 配置文件生成完成"
 }
@@ -1938,6 +1976,18 @@ start_xray() {
     sleep 2
     if systemctl is-active --quiet xray; then
         log_info "Xray 服务启动成功"
+    elif [[ -f /usr/local/etc/xray/config.json.bak ]]; then
+        log_warn "Xray 启动失败，还原备份配置重试..."
+        cp -a /usr/local/etc/xray/config.json.bak /usr/local/etc/xray/config.json
+        systemctl restart xray
+        sleep 2
+        if systemctl is-active --quiet xray; then
+            log_warn "已还原旧配置并启动成功（新配置未生效，请检查）"
+            return 1
+        fi
+        log_error "还原旧配置后仍启动失败，查看日志："
+        journalctl -u xray -n 20 --no-pager
+        exit 1
     else
         log_error "Xray 服务启动失败，查看日志："
         journalctl -u xray -n 20 --no-pager
@@ -1958,9 +2008,12 @@ run_xray() {
     log_info "关键参数（请保存）："
     echo "  UUID:         ${XRAY_UUID}"
     echo "  公钥:         ${XRAY_PUBLIC_KEY}"
-    echo "  私钥:         ${XRAY_PRIVATE_KEY}"
     echo "  xhttp路径:    ${XHTTP_PATH}"
-    echo "  Reality dest: ${REALITY_DEST}"
+    if [[ "${REALITY_SNI_MODE:-}" == "public" ]]; then
+        echo "  Reality dest: ${REALITY_DEST}"
+    else
+        echo "  Reality SNI:  自建（${REALITY_DOMAIN:-}）"
+    fi
     if [[ -n "${VLESS_ENC_CLIENT:-}" ]]; then
         echo "  VLESS Encryption（CDN 节点客户端 encryption 填）:"
         echo "    mlkem768x25519plus.native.0rtt.${VLESS_ENC_CLIENT}"
