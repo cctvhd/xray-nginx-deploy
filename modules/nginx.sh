@@ -1613,6 +1613,7 @@ _purge_orphan_webroots() {
         [[ -n "${_keep[$_name]:-}" ]] && continue    # 表内或仍被引用
         grep -qxF "${_dir%/}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || continue  # 只删脚本建的（列表在网站目录外，避免标记文件被 HTTP 访问成特征）
         rm -rf "$_dir"
+        sed -i "\|^${_dir%/}$|d" /etc/xray-deploy/managed-webroots.list 2>/dev/null || true
         log_info "已删除配置表不再引用的伪装站目录: /var/www/${_name}"
     done
 }
