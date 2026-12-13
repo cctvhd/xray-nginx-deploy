@@ -234,6 +234,7 @@ $(_firewall_build_ipv6_input "$dual_stack")
         ip protocol icmp icmp type echo-request limit rate 10/second burst 20 packets accept
         ip protocol icmp icmp type != echo-request accept
 
+        # SSH 限速仅 IPv4（ip saddr meter）；IPv6 SSH 有意不放行，避免双栈暴露面
         tcp dport { ${ssh_set} } ct state new meter ssh_meter { ip saddr limit rate 10/minute burst 5 packets } accept
         tcp dport { ${ssh_set} } ct state new reject with tcp reset
 
@@ -379,6 +380,7 @@ run_firewall_nftables() {
     # 注意 established 连接会继续放行，当前会话不断不代表新规则没问题。
     local _cur_ssh_port=""
     [[ -n "${SSH_CONNECTION:-}" ]] && _cur_ssh_port=$(awk '{print $4}' <<<"$SSH_CONNECTION")
+    [[ -z "$_cur_ssh_port" ]] && log_warn "无法检测当前 SSH 端口（SSH_CONNECTION 为空，sudo 时常见），请自行确认放行列表包含实际 SSH 端口"
     if [[ -n "$_cur_ssh_port" ]] && ! grep -qw "$_cur_ssh_port" <<<"$ssh_ports"; then
         log_warn "当前 SSH 连接端口 ${_cur_ssh_port} 不在放行列表（${ssh_ports}）里！"
         log_warn "应用后当前会话不会断（established 放行），但新连接将被拒绝。"
@@ -391,27 +393,43 @@ run_firewall_nftables() {
     # 只恢复自己的表，不 flush ruleset，避免清掉 hysteria/crowdsec 的表。
     local _bak_table="" _bak_config=""
     if nft list table inet filter >/dev/null 2>&1; then
-        _bak_table=$(mktemp); nft list table inet filter > "$_bak_table"
+        _bak_table=$(mktemp); nft -s list table inet filter > "$_bak_table"
     fi
     if [[ -f "$config" ]]; then
         _bak_config=$(mktemp); cp -a "$config" "$_bak_config"
     fi
 
-    _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack" || return 1
+    # 回滚：只恢复自己的表；断线（HUP）时也要执行
+    _firewall_rollback() {
+        trap - HUP
+        log_warn "正在回滚防火墙规则..."
+        nft delete table inet filter 2>/dev/null || true
+        if [[ -n "$_bak_table" ]]; then
+            if ! nft -f "$_bak_table"; then
+                log_error "回滚恢复失败！当前可能无防火墙规则。备份文件保留在: ${_bak_table}"
+                log_error "手动恢复: nft -f ${_bak_table}"
+                return 1
+            fi
+        fi
+        if [[ -n "$_bak_config" ]]; then cp -a "$_bak_config" "$config"; else rm -f "$config"; fi
+        log_warn "已回滚到应用前的规则"
+        rm -f "$_bak_table" "$_bak_config"
+        return 0
+    }
+    trap '_firewall_rollback; exit 129' HUP
+
+    _firewall_apply_config "$config" "$ssh_ports" "$extra_tcp" "$extra_udp" "$dual_stack" || { trap - HUP; return 1; }
 
     echo ""
     log_warn "防火墙已应用。请新开一个 SSH 窗口验证能登录（当前会话不断不算数），"
     local _ok=""
     read -t 60 -rp "确认新连接正常请输入 y（60 秒无确认自动回滚）: " _ok || true
     if [[ "${_ok,,}" != "y" ]]; then
-        log_warn "未确认，正在回滚防火墙规则..."
-        nft delete table inet filter 2>/dev/null || true
-        [[ -n "$_bak_table" ]] && nft -f "$_bak_table"
-        if [[ -n "$_bak_config" ]]; then cp -a "$_bak_config" "$config"; else rm -f "$config"; fi
-        log_warn "已回滚到应用前的规则"
-        rm -f "$_bak_table" "$_bak_config"
+        log_warn "未确认"
+        _firewall_rollback
         return 0
     fi
+    trap - HUP
     rm -f "$_bak_table" "$_bak_config"
 
     log_info "nftables 防火墙配置完成"

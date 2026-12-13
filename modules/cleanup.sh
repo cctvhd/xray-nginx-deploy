@@ -157,6 +157,9 @@ _cleanup_kdump() {
 
     systemctl disable --now kdump >/dev/null 2>&1 || true
     systemctl disable --now kdump-tools >/dev/null 2>&1 || true
+    if [[ -f /etc/default/kdump-tools ]]; then
+        sed -ri 's/^USE_KDUMP=.*/USE_KDUMP=0/' /etc/default/kdump-tools
+    fi
     log_info "kdump 服务已禁用"
 
     if command -v grubby >/dev/null 2>&1; then
@@ -219,7 +222,7 @@ run_cleanup() {
         echo -e "  ${_white}q. 返回${_nc}"
         echo ""
         local cleanup_choice
-        read -rp "  请选择: " cleanup_choice
+        read -rp "  请选择: " cleanup_choice || return
         echo ""
 
         case "$cleanup_choice" in

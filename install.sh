@@ -3950,7 +3950,7 @@ manage_auto_upgrade_menu() {
         echo -e "  ${WHITE}q. 返回${NC}"
         echo ""
         local choice
-        read -rp "  请选择: " choice
+        read -rp "  请选择: " choice || return
         echo ""
         case "$choice" in
             1)
@@ -4188,7 +4188,7 @@ do_upgrade_menu() {
         if [[ -n "$_preset" ]]; then
             upgrade_choice="$_preset"; _preset=""
         else
-            read -rp "  请选择: " upgrade_choice
+            read -rp "  请选择: " upgrade_choice || return
         fi
         echo ""
 
@@ -4289,7 +4289,7 @@ do_uninstall_menu() {
             "13. 清理 mosdns-x（DoH 后端，含 DoH 入口）" "q. 返回上一级"
         echo ""
         local cleanup_choice
-        read -rp "  请选择: " cleanup_choice
+        read -rp "  请选择: " cleanup_choice || return
         echo ""
 
         case "$cleanup_choice" in
@@ -4667,7 +4667,7 @@ do_selinux_mgmt() {
             echo "  1. 切换到 Permissive 模式"
             echo -e "  ${WHITE}q. 返回上一级${NC}"
             echo ""
-            read -rp "  请选择 [1/q]: " mgmt_choice
+            read -rp "  请选择 [1/q]: " mgmt_choice || return
             case "${mgmt_choice:-}" in
                 1)
                     if setenforce 0 2>/dev/null; then
@@ -4683,7 +4683,7 @@ do_selinux_mgmt() {
                 echo "  1. 切换到 Enforcing 模式（策略已就绪）"
                 echo -e "  ${WHITE}q. 返回上一级${NC}"
                 echo ""
-                read -rp "  请选择 [1/q]: " mgmt_choice
+                read -rp "  请选择 [1/q]: " mgmt_choice || return
                 case "${mgmt_choice:-}" in
                     1)
                         if setenforce 1 2>/dev/null; then
@@ -4698,7 +4698,7 @@ do_selinux_mgmt() {
                 echo "  2. 先修复缺失的 SELinux 策略再切换"
                 echo -e "  ${WHITE}q. 返回上一级${NC}"
                 echo ""
-                read -rp "  请选择: " mgmt_choice
+                read -rp "  请选择: " mgmt_choice || return
                 case "${mgmt_choice:-}" in
                     1)
                         log_warn "端口标签或布尔值不完整，强制切换 Enforcing 可能导致服务异常"
@@ -4883,7 +4883,7 @@ menu_category() {
         _menu_print_row 3 "${_labels[@]}"
         echo ""
         local choice
-        read -rp "  请选择: " choice
+        read -rp "  请选择: " choice || return
         echo ""
         if [[ "$choice" == "q" || "$choice" == "Q" ]]; then
             return
@@ -4925,7 +4925,7 @@ menu_component() {
         _menu_print_row 3 "${_labels[@]}"
         echo ""
         local choice
-        read -rp "  请选择: " choice
+        read -rp "  请选择: " choice || return
         echo ""
         case "$choice" in
             1) run_menu_action "安装 ${title}" "$inst" ;;
@@ -5036,7 +5036,7 @@ main_menu_loop() {
         echo -e "  ${WHITE}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
         local choice
-        read -rp "  请选择（输入 1 进分类，输入 5.1 直达）: " choice
+        read -rp "  请选择（输入 1 进分类，输入 5.1 直达）: " choice || break
         echo ""
 
         case "$choice" in
