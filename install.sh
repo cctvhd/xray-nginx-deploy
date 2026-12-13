@@ -4849,9 +4849,10 @@ _menu_run_item() {
             run_menu_action "$label" do_upgrade_menu "${func#do_upgrade_menu:}" ;;
         *)
             run_menu_action "$label" "$func"
-            [[ -n "$pause" ]] && read -rp "按回车继续..." _
+            if [[ -n "$pause" ]]; then read -rp "按回车继续..." _; fi
             ;;
     esac
+    return 0
 }
 
 # 通用分类子菜单
@@ -4986,8 +4987,9 @@ _menu_print_expanded() {
                 col=$((col+1))
             fi
         done
-        [[ -n "$line" ]] && echo -e "$line"
+        if [[ -n "$line" ]]; then echo -e "$line"; fi
     done
+    return 0
 }
 
 # N.M 直达：执行后进入该分类子菜单（3.M 进组件菜单、4.M 进升级菜单后回主菜单）
