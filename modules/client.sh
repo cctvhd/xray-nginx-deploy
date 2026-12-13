@@ -472,7 +472,7 @@ write_subscription_file() {
 
     SUBSCRIPTION_URL=""
     if [[ -z "${sub_domain}" ]]; then
-        return
+        return 2
     fi
 
     machine_name=$(hostname -s 2>/dev/null || echo "server")
@@ -486,7 +486,7 @@ write_subscription_file() {
         save_state "SUBSCRIPTION_PATH" "${SUBSCRIPTION_PATH}"
     fi
 
-    mkdir -p "$sub_dir"
+    mkdir -p "$sub_dir" || return 1
     # 清理旧位置（之前错误地写到 /var/www/html/）
     if [[ "$sub_dir" != "/var/www/html" ]]; then
         rm -f "/var/www/html${SUBSCRIPTION_PATH}" 2>/dev/null || true
@@ -506,7 +506,8 @@ write_subscription_file() {
 
     if [[ ! -s "$tmp_links" ]]; then
         rm -f "$tmp_links"
-        return
+        log_error "没有生成任何节点链接，订阅文件未写入"
+        return 1
     fi
 
     # 凭据轮换后旧订阅已失效：写新订阅前清掉同 webroot 同前缀的历史 sub-*，
@@ -515,9 +516,9 @@ write_subscription_file() {
     find "$sub_dir" -maxdepth 1 -type f -name "sub-${sub_name}-*" \
         ! -name "$(basename "$sub_file")" -delete 2>/dev/null || true
 
-    base64 -w 0 "$tmp_links" > "$sub_file"
+    base64 -w 0 "$tmp_links" > "$sub_file" || { rm -f "$tmp_links"; return 1; }
     echo >> "$sub_file"
-    chmod 644 "$sub_file"
+    chmod 644 "$sub_file" || return 1
     rm -f "$tmp_links"
 
     SUBSCRIPTION_URL="https://${sub_domain}${SUBSCRIPTION_PATH}"
@@ -747,6 +748,11 @@ run_client() {
     gen_hysteria2_url
     gen_naive_url
     write_subscription_file
+    local _sub_rc=$?
     show_client_links
+    # rc=2 表示无 CDN 域、订阅不适用，不算失败；rc=1 必须传播，
+    # 否则凭据重置会误清 CREDENTIAL_RESET_INCOMPLETE 标记。
+    [[ $_sub_rc -eq 1 ]] && return 1
+    return 0
     log_info "========== 客户端链接生成完成 =========="
 }
