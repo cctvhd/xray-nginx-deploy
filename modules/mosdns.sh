@@ -158,7 +158,12 @@ generate_mosdns_config() {
     chmod 755 "$MOSDNS_DIR"
 
     if [[ -f "$MOSDNS_CONFIG" ]]; then
-        local bk
+        local bk latest_bk
+        latest_bk=$(ls -t "${MOSDNS_CONFIG}".bk.* 2>/dev/null | head -1)
+        if [[ -n "$latest_bk" ]] && cmp -s "$MOSDNS_CONFIG" "$latest_bk"; then
+            log_warn "mosdns-x 配置已存在且与最近备份相同，不再新建备份: ${MOSDNS_CONFIG}"
+            return 0
+        fi
         bk="${MOSDNS_CONFIG}.bk.$(date +%Y%m%d-%H%M%S)"
         cp -p "$MOSDNS_CONFIG" "$bk" 2>/dev/null || true
         log_warn "mosdns-x 配置已存在，保持原样不动: ${MOSDNS_CONFIG}"
@@ -268,6 +273,12 @@ Wants=network.target
 [Service]
 Type=simple
 ExecStart=${MOSDNS_BIN} start -c ${MOSDNS_CONFIG} -d ${MOSDNS_DIR}
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+ReadOnlyPaths=/etc/mosdns
 Restart=on-failure
 RestartSec=3
 

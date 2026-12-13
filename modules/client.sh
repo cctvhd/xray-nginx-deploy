@@ -18,7 +18,8 @@ load_existing_params() {
     REALITY_SNI=$(get_state "REALITY_SNI")
     REALITY_DEST=$(get_state "REALITY_DEST")
     XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI")
-    REALITY_SHORT_ID=$(get_state "REALITY_SHORT_ID")
+    REALITY_SHORT_ID=$(get_state "REALITY_SHORT_IDS" | awk '{print $1}')
+    [[ -n "$REALITY_SHORT_ID" ]] || REALITY_SHORT_ID=$(get_state "REALITY_SHORT_ID")
     REALITY_SPIDER_X=$(get_state "REALITY_SPIDER_X")
     ANYTLS_DOMAIN=$(get_state "ANYTLS_DOMAIN")
     SINGBOX_PASSWORD=$(get_state "SINGBOX_PASSWORD")
@@ -112,12 +113,7 @@ for inb in c['inbounds']:
             fi
         fi
 
-        # gRPC 域名从 nginx 配置读取
-        if [[ -z "${GRPC_DOMAIN:-}" ]]; then
-            GRPC_DOMAIN=$(grep -oP 'server_name\s+\K\S+' \
-                /etc/nginx/conf.d/servers.conf 2>/dev/null | \
-                grep -v "^\." | sed -n '2p' | tr -d ';' || true)
-        fi
+        [[ -n "${GRPC_DOMAIN:-}" ]] || log_warn "GRPC_DOMAIN 未配置，请先到「域名与证书 → 申请证书/配置表」配置域名表"
     fi
 
     # 从 sing-box config 读取参数
@@ -143,7 +139,7 @@ for inb in c['inbounds']:
 " 2>/dev/null || echo "")
     fi
 
-    XHTTP_PADDING="${XHTTP_PADDING:-100-300}"
+    XHTTP_PADDING="${XHTTP_PADDING:-100-1000}"
 
     # 客户端 XHTTP Extra（集中生成，两个 xhttp 节点共用）：
     #   xPaddingBytes 与服务端 live 配置同步（服务端 extra 里客户端有意义的只有这一项；
@@ -207,9 +203,9 @@ gen_xhttp_url() {
 
     local path_encoded
     path_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${XHTTP_PATH}'))
-" 2>/dev/null || echo "${XHTTP_PATH}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$XHTTP_PATH" 2>/dev/null || echo "${XHTTP_PATH}")
 
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
@@ -268,6 +264,11 @@ _reality_slot_borrows_public() {
 
 # ── 生成 VLESS-XHTTP-REALITY 直连节点链接 ────────────────────
 gen_xhttp_reality_url() {
+    if [[ -z "${XHTTP_REALITY_PUBLIC_KEY:-}" ]]; then
+        log_error "XHTTP_REALITY_PUBLIC_KEY 为空，跳过 vless-xhttp-reality 节点"
+        XHTTP_REALITY_URL=""
+        return
+    fi
     # 地址与 SNI 解耦：分配了自有域就拿它当**连接地址**（客户端支持域名当地址），
     # SNI 则由 SNI 来源决定 —— 自建=该自有域，借公共=所选公共大站。
     # 旧代码把「sni」直接绑在域名上，于是「地址用自有域 + SNI 借公共」没法表达。
@@ -283,9 +284,9 @@ gen_xhttp_reality_url() {
 
     local path_encoded reality_host _hn
     path_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${XHTTP_PATH}'))
-" 2>/dev/null || echo "${XHTTP_PATH}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$XHTTP_PATH" 2>/dev/null || echo "${XHTTP_PATH}")
 
     # 连接地址：自有直连域（支持双栈）优先，退到直连域/AnyTLS 域/服务器 IP；
     # 公共 SNI 从不作连接地址（它不属于本机，解析到的是别人家）。
@@ -304,7 +305,7 @@ path=${path_encoded}\
 &type=xhttp\
 &encryption=none\
 &fp=chrome\
-&pbk=${XHTTP_REALITY_PUBLIC_KEY:-${XRAY_PUBLIC_KEY}}\
+&pbk=${XHTTP_REALITY_PUBLIC_KEY}\
 &sid=${REALITY_SHORT_ID}\
 &security=reality\
 &sni=${_xhttp_r_sni}\
@@ -372,9 +373,9 @@ gen_anytls_url() {
 
     local password_encoded
     password_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${SINGBOX_PASSWORD}', safe=''))
-" 2>/dev/null || echo "${SINGBOX_PASSWORD}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$SINGBOX_PASSWORD" 2>/dev/null || echo "${SINGBOX_PASSWORD}")
 
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
@@ -394,13 +395,13 @@ gen_hysteria2_url() {
 
     local password_encoded
     password_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${HYSTERIA2_PASSWORD}', safe=''))
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
 " 2>/dev/null || echo "${HYSTERIA2_PASSWORD}")
     local obfs_password_encoded
     obfs_password_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${HYSTERIA2_OBFS_PASSWORD}', safe=''))
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
 " 2>/dev/null || echo "${HYSTERIA2_OBFS_PASSWORD}")
 
     local extra_params="sni=${HYSTERIA2_DOMAIN}&insecure=0"
@@ -444,7 +445,7 @@ print(urllib.parse.quote(os.environ['ECH_CFG'], safe=''))
     fi
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
-    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:443?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('hysteria2-${_hn}'))" 2>/dev/null || echo "hysteria2-${_hn}")"
+    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('hysteria2-${_hn}'))" 2>/dev/null || echo "hysteria2-${_hn}")"
 }
 
 # ── 生成 NaiveProxy 节点链接 ───────────────────────────────────
@@ -455,9 +456,9 @@ gen_naive_url() {
 
     local pass_encoded
     pass_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${NAIVE_PASS}', safe=''))
-" 2>/dev/null || echo "${NAIVE_PASS}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$NAIVE_PASS" 2>/dev/null || echo "${NAIVE_PASS}")
 
     local naive_params="padding=true"
     [[ -n "${NAIVE_PROBE_LINK:-}" ]] && naive_params+="&probe-resistance=${NAIVE_PROBE_LINK}.${NAIVE_DOMAIN}"
@@ -634,7 +635,7 @@ show_client_links() {
     if [[ -n "${HYSTERIA2_URL:-}" ]]; then
         echo -e "${GREEN}[Hysteria2]${NC}"
         echo "$HYSTERIA2_URL"
-        echo -e "  服务器: ${HYSTERIA2_DOMAIN}:443"
+        echo -e "  服务器: ${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)"
         echo -e "  密码:   ${HYSTERIA2_PASSWORD}"
         echo -e "  SNI:    ${HYSTERIA2_DOMAIN}"
         echo -e "  协议:   UDP"
@@ -721,7 +722,7 @@ check_subscription_consistency() {
     local deployed_uuid
     deployed_uuid=$(grep -oP '"id":\s*"\K[^"]+' /usr/local/etc/xray/config.json 2>/dev/null | head -1 || true)
     if [[ -n "${deployed_uuid}" && "${XRAY_UUID}" != "${deployed_uuid}" ]]; then
-        log_warn "state XRAY_UUID(${XRAY_UUID}) 与已部署 xray config(${deployed_uuid}) 不一致！生成链接可能仍连不上。"
+        log_warn "state XRAY_UUID(${XRAY_UUID:0:8}…) 与已部署 xray config(${deployed_uuid:0:8}…) 不一致！生成链接可能仍连不上。"
     fi
 
     # 2) 已发布订阅 与 state（检测 webroot 残留旧订阅）
@@ -730,7 +731,7 @@ check_subscription_consistency() {
     local published_uuid
     published_uuid=$(base64 -d "$sub_file" 2>/dev/null | grep -oP 'vless://\K[0-9a-fA-F-]{36}' | head -1 || true)
     if [[ -n "${published_uuid}" && "${published_uuid}" != "${XRAY_UUID}" ]]; then
-        log_warn "已发布订阅携带旧凭据 UUID ${published_uuid}，当前凭据为 ${XRAY_UUID}。"
+        log_warn "已发布订阅携带旧凭据 UUID ${published_uuid:0:8}…，当前凭据为 ${XRAY_UUID:0:8}…。"
         log_warn "将在同一订阅 URL 覆盖为当前凭据——请让客户端【重新拉取】订阅！"
     else
         log_info "订阅自检通过：已发布订阅凭据与当前凭据一致 (UUID ${XRAY_UUID:0:8}…)。"

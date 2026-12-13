@@ -78,7 +78,6 @@ _pkg_install() {
 _pkg_remove() {
     if [[ "${OS_ID:-}" =~ ^(ubuntu|debian)$ ]] || command -v apt-get >/dev/null 2>&1; then
         apt-get remove -y --purge "$@" 2>/dev/null || true
-        apt-get autoremove -y >/dev/null 2>&1 || true
     elif command -v dnf >/dev/null 2>&1; then
         dnf remove -y "$@" 2>/dev/null || true
     elif command -v yum >/dev/null 2>&1; then
@@ -280,7 +279,7 @@ _build_own_domain_zones() {
 
     local _dom
     for _dom in "${_direct_domains[@]}"; do
-        echo "    local-zone: \"${_dom}.\" static"
+        echo "    local-zone: \"${_dom}.\" typetransparent"
         [[ -n "$server_ipv4" ]] && echo "    local-data: \"${_dom}. 300 IN A ${server_ipv4}\""
         [[ -n "$server_ipv6" ]] && echo "    local-data: \"${_dom}. 300 IN AAAA ${server_ipv6}\""
     done
@@ -312,6 +311,42 @@ _unbound_supports() {
 }
 
 # ── 生成主配置 /etc/unbound/unbound.conf ────────────────────
+
+_unbound_install_config() {
+    # $1=临时文件 $2=目标；校验通过才备份旧文件并替换
+    local tmp="$1" target="$2"
+    if ! unbound-checkconf "$tmp" >/dev/null 2>&1; then
+        log_error "unbound 配置校验失败: ${target}，保留旧配置"
+        unbound-checkconf "$tmp" || true
+        rm -f "$tmp"
+        return 1
+    fi
+    [[ -f "$target" ]] && cp -f "$target" "${target}.bak"
+    mv -f "$tmp" "$target"
+    chown root:unbound "$target" 2>/dev/null || true
+    chmod 640 "$target"
+}
+
+_unbound_restart_or_restore() {
+    if systemctl restart unbound 2>/dev/null; then
+        sleep 2
+        systemctl is-active --quiet unbound && return 0
+    fi
+    log_warn "unbound 重启失败，还原 .bak 配置重试..."
+    local f
+    for f in /etc/unbound/unbound.conf /etc/unbound/conf.d/*.conf; do
+        [[ -f "${f}.bak" ]] && cp -f "${f}.bak" "$f"
+    done
+    if systemctl restart unbound 2>/dev/null; then
+        sleep 2
+        systemctl is-active --quiet unbound && return 0
+    fi
+    chattr -i /etc/resolv.conf 2>/dev/null || true
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+    log_error "unbound 仍无法启动，已临时把 resolv.conf 改为公共 DNS，请检查配置"
+    return 1
+}
+
 generate_main_config() {
     log_step "生成主配置 /etc/unbound/unbound.conf..."
 
@@ -348,7 +383,8 @@ generate_main_config() {
     _unbound_supports serve-expired-reply-ttl 30 && \
         sec_exp_reply="    serve-expired-reply-ttl: 30"
 
-    cat > /etc/unbound/unbound.conf << MAIN_EOF
+    local _tmp_main; _tmp_main=$(mktemp /etc/unbound/.unbound.conf.tmp.XXXXXX)
+    cat > "$_tmp_main" << MAIN_EOF
 # ============================================================
 # /etc/unbound/unbound.conf
 # 由 xray-nginx-deploy 自动生成 - $(date '+%Y-%m-%d %H:%M:%S')
@@ -436,9 +472,7 @@ ${sec_tls}
 # === 远程控制 ===
 remote-control:
     control-enable: yes
-    control-interface: 127.0.0.1
-    control-interface: ::1
-    control-port: 8953
+    control-interface: /run/unbound.ctl
     control-use-cert: no
 
 forward-zone:
@@ -450,8 +484,7 @@ forward-zone:
     forward-addr: 8.8.4.4@853#dns.google
 MAIN_EOF
 
-    chown root:unbound /etc/unbound/unbound.conf 2>/dev/null || true
-    chmod 640 /etc/unbound/unbound.conf
+    _unbound_install_config "$_tmp_main" /etc/unbound/unbound.conf || return 1
     log_info "主配置生成完成"
 }
 
@@ -473,7 +506,8 @@ generate_custom_config() {
     local own_domain_zones
     own_domain_zones=$(_build_own_domain_zones)
 
-    cat > "/etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf" << CUSTOM_EOF
+    local _tmp_custom; _tmp_custom=$(mktemp /etc/unbound/conf.d/.custom.tmp.XXXXXX)
+    cat > "$_tmp_custom" << CUSTOM_EOF
 # ============================================================
 # /etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf
 # 由 xray-nginx-deploy 自动生成 - $(date '+%Y-%m-%d %H:%M:%S')
@@ -511,8 +545,7 @@ ${own_domain_zones}
     extended-statistics: yes
 CUSTOM_EOF
 
-    chown root:unbound "/etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf" 2>/dev/null || true
-    chmod 640 "/etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf"
+    _unbound_install_config "$_tmp_custom" "/etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf" || return 1
     log_info "自定义配置生成完成: /etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf"
 }
 
@@ -560,10 +593,8 @@ start_unbound() {
         exit 1
     fi
 
-    systemctl enable --now unbound
-    sleep 3
-
-    if systemctl is-active --quiet unbound; then
+    systemctl enable unbound >/dev/null 2>&1 || true
+    if _unbound_restart_or_restore; then
         log_info "Unbound 启动成功"
         setup_resolv_conf
         verify_unbound
@@ -615,9 +646,8 @@ verify_unbound() {
 # 注意：改动 module-config 等启动期配置后必须用 restart，不能用
 # unbound-control reload——reload 只能重读部分配置，新增模块会报错并停机。
 refresh_unbound_generated_config() {
-    generate_unbound_config && systemctl restart unbound 2>/dev/null || return 1
-    sleep 2
-    systemctl is-active --quiet unbound || return 1
+    generate_unbound_config || return 1
+    _unbound_restart_or_restore || return 1
     log_info "Unbound 配置已刷新"
     return 0
 }

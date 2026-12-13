@@ -317,7 +317,7 @@ optimize_hardware_interrupts() {
     log_step "优化硬件中断与网络队列 (IRQ / XPS / RPS / RFS)..."
 
     main_iface=$(ip -o link show | awk -F': ' \
-        '$3 !~ /lo|veth|docker|br-|virbr|bond|team|tap|tun/ {print $2; exit}')
+        '$2 !~ /lo|veth|docker|br-|virbr|bond|team|tap|tun/ {print $2; exit}')
 
     if [[ -z "$main_iface" ]]; then
         log_warn "未检测到有效物理网卡，跳过中断优化"
@@ -327,9 +327,7 @@ optimize_hardware_interrupts() {
     log_info "检测到主网卡: $main_iface (环境: ${VIRT_TYPE:-unknown})"
 
     if systemctl is-active --quiet irqbalance 2>/dev/null; then
-        systemctl stop irqbalance
-        systemctl disable irqbalance
-        log_info "已停用 irqbalance 服务"
+        log_info "irqbalance 保持运行（只设置 RPS/RFS，不停用）"
     fi
 
     local channels=1
@@ -500,7 +498,7 @@ net.core.somaxconn           = ${SYSCTL_SOMAXCONN}
 net.ipv4.tcp_max_syn_backlog = ${SYSCTL_SOMAXCONN}
 net.core.netdev_max_backlog  = 30000
 net.ipv4.tcp_max_tw_buckets  = 262144
-net.ipv4.ip_local_port_range = 1024 65535
+net.ipv4.ip_local_port_range = 10000 65535
 
 # --- TCP 行为优化 ---
 net.ipv4.tcp_keepalive_time        = 300
@@ -693,11 +691,7 @@ setup_selinux_policy() {
         *)          return 0 ;;
     esac
 
-    if [[ "$selinux_status" == "Enforcing" ]]; then
-        setenforce 0 2>/dev/null || true
-        log_warn "SELinux 已临时切换为 Permissive 模式，服务可正常运行"
-        log_warn "如需重新开启 Enforcing，请在所有服务配置完成后选择菜单选项 p"
-    fi
+    # 不 setenforce 0：只加端口标签和 setsebool，Enforcing 下直接生效
 
     if ! command -v semanage >/dev/null 2>&1; then
         log_info "安装 policycoreutils-python-utils（提供 semanage）..."
@@ -782,7 +776,7 @@ print_optimization_summary() {
     log_info "BBR + FQ   : 已启用"
     log_info "ECN 模式   : ${SYSCTL_ECN:-2} (协商模式)"
     log_info "somaxconn  : ${SYSCTL_SOMAXCONN}"
-    log_info "缓冲区上限 : rmem/wmem = 128MB (内核自适应分配)"
+    log_info "缓冲区上限 : rmem/wmem = $(( ${rmem_max:-134217728} / 1048576 ))MB (内核自适应分配)"
     log_info "TCP 内存池 : 物理内存 2%~25% (压力时自动回收)"
     log_info "nofile 限制: ${GLOBAL_NOFILE_LIMIT}"
     if [[ "${KERNEL_UPGRADED:-0}" == "1" ]]; then
@@ -802,12 +796,6 @@ print_optimization_summary() {
     log_warn "提示: 已安装的服务需 'systemctl restart <服务名>' 才能继承新限制"
     log_info "========================================"
 }
-
-# ── 直接执行入口 ─────────────────────────────────────────────
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-    [[ $EUID -ne 0 ]] && { echo "必须使用 root 权限运行"; exit 1; }
-    run_system
-fi
 
 # ── 向后兼容别名 / 补全函数（install.sh 调用）────────────────
 
@@ -880,6 +868,33 @@ upgrade_kernel() {
 
     log_info "当前内核: ${KERNEL_VER:-$(uname -r)}"
 
+    if rpm -q kernel-ml >/dev/null 2>&1; then
+        log_info "已安装 kernel-ml，跳过（不做任何改动）"
+        return 0
+    fi
+    # Secure Boot 判断
+    local _sb=0
+    if command -v mokutil >/dev/null 2>&1; then
+        mokutil --sb-state 2>/dev/null | grep -qi "enabled" && _sb=1
+    elif [[ -d /sys/firmware/efi ]]; then
+        local _sbvar="/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d0-aa0d-00e098032b8c"
+        if [[ -f "$_sbvar" ]]; then
+            local _last
+            _last=$(od -An -tu1 "$_sbvar" 2>/dev/null | awk '{print $NF}')
+            [[ "$_last" == "1" ]] && _sb=1
+        fi
+    fi
+    if [[ $_sb -eq 1 ]]; then
+        log_error "Secure Boot 已开启，ELRepo kernel-ml 未签名无法启动，拒绝安装"
+        return 1
+    fi
+    local _ans=""
+    read -rp "安装 ELRepo mainline 内核？风险：主线内核没有发行版的长期维护，更新频繁。[y/N]: " _ans || _ans=""
+    if [[ "${_ans,,}" != "y" ]]; then
+        log_info "已跳过内核升级"
+        return 0
+    fi
+
     # 获取 RHEL 主版本号
     local rhel_major
     rhel_major=$(rpm -E '%{rhel}' 2>/dev/null | grep -oE '^[0-9]+')
@@ -910,7 +925,7 @@ upgrade_kernel() {
         ml_ver=$(rpm -q kernel-ml --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1) || true
         log_info "kernel-ml 已安装: ${ml_ver}，跳过重复安装"
     else
-        log_info "安装 kernel-ml（mainline，含 BBR3）..."
+        log_info "安装 kernel-ml（mainline）..."
         dnf --enablerepo=elrepo-kernel install -y kernel-ml >/dev/null 2>&1 \
             || yum --enablerepo=elrepo-kernel install -y kernel-ml >/dev/null 2>&1 \
             || { log_warn "kernel-ml 安装失败，跳过内核升级"; return 0; }
@@ -963,7 +978,9 @@ upgrade_kernel() {
     KERNEL_UPGRADED=1
     save_state "KERNEL_UPGRADED" "1"
 
-    if [[ -t 0 ]]; then
+    if [[ "${FULL_INSTALL:-0}" == "1" ]]; then
+        log_warn "新内核将在全部安装完成后提示重启"
+    elif [[ -t 0 ]]; then
         local ans=""
         read -rp "是否现在重启系统？[y/N]: " ans || ans=""
         if [[ "$ans" =~ ^[Yy]$ ]]; then
@@ -988,3 +1005,10 @@ load_kernel_modules() {
 }
 
 tune_system_limits() { optimize_limits "$@"; }
+
+# ── 直接执行入口 ─────────────────────────────────────────────
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    [[ $EUID -ne 0 ]] && { echo "必须使用 root 权限运行"; exit 1; }
+    run_system
+fi
+

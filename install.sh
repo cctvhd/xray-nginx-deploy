@@ -4491,6 +4491,7 @@ run_full_install_flow() {
 }
 
 do_full_install() {
+    FULL_INSTALL=1
     run_full_install_flow
     done_return
 }
