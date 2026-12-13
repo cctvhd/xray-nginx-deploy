@@ -1998,11 +1998,11 @@ start_xray() {
 # ── 模块入口 ─────────────────────────────────────────────────
 run_xray() {
     log_step "========== Xray 安装配置 =========="
-    install_xray
+    install_xray || return 1
     generate_xray_params
     collect_reality_params
-    generate_xray_config
-    start_xray
+    generate_xray_config || return 1
+    start_xray || return 1
     log_info "========== Xray 安装配置完成 =========="
     echo ""
     log_info "关键参数（请保存）："

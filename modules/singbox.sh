@@ -384,11 +384,11 @@ start_singbox() {
 # ── 模块入口 ─────────────────────────────────────────────────
 run_singbox() {
     log_step "========== Sing-Box 安装配置 =========="
-    install_singbox
+    install_singbox || return 1
     generate_singbox_params
     collect_singbox_params
-    generate_singbox_config
-    start_singbox
+    generate_singbox_config || return 1
+    start_singbox || return 1
     log_info "========== Sing-Box 安装配置完成 =========="
     echo ""
     log_info "关键参数（请保存）："
