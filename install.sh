@@ -105,7 +105,7 @@ log_step()  { echo -e "${CYAN}[STEP]${NC} $*"; }
 #   +------+--------------+--------------------+
 # ⚠️ 为什么要**画边框**（ASCII 的 + - |，与 edit_nodes.py 一致）：只有空格对齐、没有竖线的
 #    输出，肉眼读起来是「一列列的文本」而不是表格 —— 用户 2026-09-30 的原话是
-#    「我要的是表格」「你这是逗我吗」。他平时在配置表（「域名与证书 → 申请证书/配置表」第 1 项）里看到的就是这种带框的
+#    「我要的是表格」「你这是逗我吗」。他平时在配置表（「域名与证书 → 申请证书/配置表 → 配置域名表」）里看到的就是这种带框的
 #    ASCII 表，**边框是「这是个表格」的视觉标志**，不是装饰。
 # ⚠️ 为什么不用 printf "%-20s"：printf 按**字符数**补空格，而中文/全角符号在终端
 #    占 2 列 —— 表头（多为中文）与数据行（多为 ASCII）从第二列起就差几个字符，
@@ -955,7 +955,7 @@ _migrate_xray_proto_v1_to_v2() {
 #   _D_ALL _D_CDN _D_DIRECT
 #   _D_C_XHTTP _D_C_GRPC _D_C_REALITY _D_C_XHTTP_REALITY
 #   _D_C_SINGBOX _D_C_HYSTERIA2 _D_C_NAIVE        （空格分隔；无候选 = 空串）
-# 规则 1（2026-10-02）：只有「域名与证书 → 申请证书/配置表」子选项 1/3 能**修改**域名分配；
+# 规则 1（2026-10-02）：只有「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」能**修改**域名分配；
 #   nginx/xray/client/启动自愈一律只读。故这里只算，持久化交给 rebuild_protocol_domains。
 # ⚠️ 循环变量一律 local：bash 动态作用域会污染调用方同名变量（本文件已有先例）。
 _derive_domain_vars() {
@@ -1009,13 +1009,13 @@ _pick_protocol_primary() {
 }
 
 # ── 只读派生（非配置表路径用）：算到内存 + 一次性告警，**绝不写 state** ──
-# 规则 1：状态丢失后不再自动「自愈」回 state —— 那是域名分配，只能由 「域名与证书 → 申请证书/配置表」第 1 项/「域名与证书 → 申请证书/配置表」第 3 项 做。
+# 规则 1：状态丢失后不再自动「自愈」回 state —— 那是域名分配，只能由「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」做。
 _DOMAIN_READONLY_WARNED=""
 _domain_state_readonly_warn() {
     [[ -n "$_DOMAIN_READONLY_WARNED" ]] && return 0
     _DOMAIN_READONLY_WARNED=1
     log_warn "域名分配以配置表为准：本次仅按注册表把派生值算到内存，**未写 state**"
-    log_warn "  如需持久化/修复派生（例如 state 缺域名），请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重跑一次"
+    log_warn "  如需持久化/修复派生（例如 state 缺域名），请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重跑一次"
 }
 _domain_state_readonly_refresh() {
     _derive_domain_vars
@@ -1077,7 +1077,7 @@ rebuild_protocol_domains() {
 }
 
 # ── 域名分配变更 → 级联重建相关产物（通用，不含任何具体域名）────
-# 由 modules/cert.sh refresh_domain_assignments（「域名与证书 → 申请证书/配置表」第 3 项改表）与
+# 由 modules/cert.sh refresh_domain_assignments（「域名与证书 → 申请证书/配置表 → 刷新/修复域名协议分配」改表）与
 # apply_reality_sni_changes（SNI 来源切换）调用。
 # 用法: regen_after_domain_change [--sni-only] <changed-slot>...
 #   --sni-only    SNI 来源切换专用：只重建 nginx / xray / 订阅，**跳过 Unbound**
@@ -1096,7 +1096,7 @@ regen_after_domain_change() {
     # --sni-only：SNI 来源切换（Reality 自建↔借公共）专用。该切换**不改**
     # DIRECT_DOMAINS / CDN_DOMAINS（已活机验证：_build_own_domain_zones 输出逐字节不变），
     # 故不该牵动 Unbound；本模式只重建 nginx / xray / 客户端订阅。
-    # 不带该参数（= 「域名与证书 → 申请证书/配置表」第 3 项 改表后的级联）保持原行为，Unbound 照常刷新。
+    # 不带该参数（= 「域名与证书 → 申请证书/配置表 → 刷新/修复域名协议分配」改表后的级联）保持原行为，Unbound 照常刷新。
     local _sni_only=0
     if [[ "${1:-}" == "--sni-only" ]]; then _sni_only=1; shift; fi
     local slot
@@ -1168,9 +1168,9 @@ regen_after_domain_change() {
         load_module unbound
         if declare -F refresh_unbound_generated_config >/dev/null; then
             refresh_unbound_generated_config && log_info "已重建: Unbound 自有域名解析" \
-                || log_warn "Unbound 刷新失败，请手动运行「系统准备 → Unbound」第 4 项（仅刷新域名配置）"
+                || log_warn "Unbound 刷新失败，请手动运行「系统准备 → Unbound → 仅刷新域名配置」"
         else
-            manual+=("Unbound（「系统准备 → Unbound」第 4 项仅刷新域名配置）")
+            manual+=("Unbound（「系统准备 → Unbound → 仅刷新域名配置」）")
         fi
     fi
 
@@ -1303,7 +1303,7 @@ _domain_state_inconsistent_warn() {
     [[ -n "$_DOMAIN_STATE_WARNED" ]] && return 0
     _DOMAIN_STATE_WARNED=1
     log_warn "state 与派生不一致：$1 为空，但 $2=$3 有值"
-    log_warn "  本次仅在内存里按 PRIMARY 兜底，**未写 state**；请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重跑以重建派生"
+    log_warn "  本次仅在内存里按 PRIMARY 兜底，**未写 state**；请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重跑以重建派生"
 }
 
 load_domain_state() {
@@ -1321,7 +1321,7 @@ load_domain_state() {
     REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
     # 规则 1（2026-10-02）：本函数是 nginx/xray/client 的**公共读路径 → 只读**。
     # state 半损（*_DOMAIN 空、DOMAIN_PRIMARY_* 有值）时只把 PRIMARY 值兜到内存，
-    # **不写 state**；唯一合规写入点是「域名与证书 → 申请证书/配置表」子选项 1/3。若在此写回，会把「域名与证书 → 申请证书/配置表」第 1 项
+    # **不写 state**；唯一合规写入点是「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」。若在此写回，会把「域名与证书 → 申请证书/配置表 → 配置域名表」
     # 「清空某行 → 摘标签 → rebuild 清 PRIMARY」的删除结果又填回来。
     if [[ -z "${REALITY_DOMAIN:-}" ]]; then
         local _primary_reality
@@ -1602,13 +1602,13 @@ _sync_cert_state() {
 
     $cert_ok || return 0
 
-    # 规则 1（2026-10-02）：域名分配只能由「域名与证书 → 申请证书/配置表」子选项 1/3 写。
+    # 规则 1（2026-10-02）：域名分配只能由「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」写。
     # 这里曾把 domain_map.conf 的四个值 + 三份域名清单写回 state（= 启动自愈）；
-    # 现在只做**只读兜底**（函数末尾的赋内存），并提示去「域名与证书 → 申请证书/配置表」第 1 项，不再写域名分配族。
+    # 现在只做**只读兜底**（函数末尾的赋内存），并提示去「域名与证书 → 申请证书/配置表 → 配置域名表」，不再写域名分配族。
     # ⚠️ INST_CERT=1 不属于域名分配族，保留写入（否则每次启动都会重复走证书流程）。
     if [[ -n "${xhttp}${grpc}${reality}${anytls}" ]]; then
         log_warn "state 缺域名分配（domain_map.conf 里有: ${xhttp:-}${grpc:+ $grpc}${reality:+ $reality}${anytls:+ $anytls}）"
-        log_warn "  已只读兜底到内存，**未写 state**；请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）按配置表重建"
+        log_warn "  已只读兜底到内存，**未写 state**；请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）按配置表重建"
     fi
     log_info "已自动同步证书状态（检测到有效的 Let's Encrypt 证书）"
 
@@ -1746,8 +1746,8 @@ ENV
     _sync_inst_state
 
     # ── 旧格式 state 检测（规则 1：本路径**只读** —— 不迁移、不写任何域名分配）──
-    # 协议标签 v1→v2 迁移只随 rebuild_protocol_domains（「域名与证书 → 申请证书/配置表」子选项 1/3）跑；
-    # 旧机器升级后手动进一次「域名与证书 → 申请证书/配置表」第 1 项 重建即可（表在磁盘上，不会丢）。
+    # 协议标签 v1→v2 迁移只随 rebuild_protocol_domains（「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」）跑；
+    # 旧机器升级后手动进一次「域名与证书 → 申请证书/配置表 → 配置域名表」重建即可（表在磁盘上，不会丢）。
     # 守卫：仅当 DOMAIN_REGISTRY 为空 **且** 任一 *_DOMAIN 标量键非空时才告警 ——
     # 「维护 → 卸载/清理」全清之后标量键也为空，不得误报。
     if [[ -z "$(get_state "DOMAIN_REGISTRY")" ]]; then
@@ -1758,7 +1758,7 @@ ENV
         done
         if [[ -n "$_any_scalar" ]]; then
             log_warn "检测到旧格式 state：无 DOMAIN_REGISTRY，但 ${_any_scalar} 非空"
-            log_warn "  本流程**不迁移、不写任何域名分配**（规则 1）。请到「域名与证书 → 申请证书/配置表」第 1 项 重跑一次："
+            log_warn "  本流程**不迁移、不写任何域名分配**（规则 1）。请到「域名与证书 → 申请证书/配置表 → 配置域名表」重跑一次："
             log_warn "  表内容会被重新注册为注册表并派生各槽域名（表在磁盘上，不会丢）"
         fi
     fi
@@ -2215,7 +2215,7 @@ do_inst_cert() {
     run_cert
 
     # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
-    # 子选项 1/3 写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
+    # 的「配置域名表」/「刷新/修复域名协议分配」写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
     save_state "CDN_DOMAINS"    "${CDN_DOMAINS[*]:-}"
     save_state "DIRECT_DOMAINS" "${DIRECT_DOMAINS[*]:-}"
@@ -2402,12 +2402,12 @@ do_conf_nginx() {
         [[ -z "${XHTTP_DOMAIN:-}" ]] && log_warn "  XHTTP_DOMAIN 为空"
         [[ -z "${GRPC_DOMAIN:-}"  ]] && log_warn "  GRPC_DOMAIN  为空"
         # 规则 1：本路径**只读派生**（算到内存、只告警一次、不写 state）。
-        # 持久化/修复派生只能由「域名与证书 → 申请证书/配置表」子选项 1/3 做。
+        # 持久化/修复派生只能由「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」做。
         _domain_state_readonly_refresh
         # 修复后复查：若仍为空说明 DOMAIN_REGISTRY 本身未初始化
         if [[ ${#CDN_DOMAINS[@]} -gt 0 && -z "${XHTTP_DOMAIN:-}" ]]; then
             log_error "自动修复失败：CDN_DOMAINS 非空但 XHTTP_DOMAIN 仍为空。"
-            log_warn  "请到「域名与证书 → 申请证书/配置表」第 1 项（配置域名表）重跑一次以按表重建派生"
+            log_warn  "请到「域名与证书 → 申请证书/配置表 → 配置域名表」重跑一次以按表重建派生"
             done_return
             return
         fi
@@ -4307,7 +4307,7 @@ run_full_install_flow() {
     load_module cert
     run_cert
     # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
-    # 子选项 1/3 写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
+    # 的「配置域名表」/「刷新/修复域名协议分配」写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
     save_state "CDN_DOMAINS"    "${CDN_DOMAINS[*]:-}"
     save_state "DIRECT_DOMAINS" "${DIRECT_DOMAINS[*]:-}"

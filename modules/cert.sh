@@ -1061,8 +1061,8 @@ _check_protocol_slot_conflict() {
         # 用户确认 → 显式设 PRIMARY，覆盖"取最后"的回退行为
         # ⚠️ 永不接线（2026-10-02 规则 1）：本函数所在的 collect_domains 子树当前无任何
         #    调用者（cert.sh:263 注释亦如此记载），且它**只写 DOMAIN_PRIMARY_* 不写配置表**，
-        #    一接线就会造出「表 A / PRIMARY B」分叉，并让下次跑「域名与证书 → 申请证书/配置表」第 1 项 的 _purge_stale_domains
-        #    把新主域判为陈旧而静默回退。域名分配只能由「域名与证书 → 申请证书/配置表」第 1 项 的表编辑器改。
+        #    一接线就会造出「表 A / PRIMARY B」分叉，并让下次跑「域名与证书 → 申请证书/配置表 → 配置域名表」的 _purge_stale_domains
+        #    把新主域判为陈旧而静默回退。域名分配只能由「域名与证书 → 申请证书/配置表 → 配置域名表」的表编辑器改。
         save_state "DOMAIN_PRIMARY_${slot_id_upper}" "$new_domain"
     done
     return 0
@@ -1359,7 +1359,7 @@ _domain_editor_loop() {
 
 # ⚠️ 无调用者（2026-10-02 核实）：本函数及其子树 _domain_editor_loop / _editor_add|modify|delete_domain
 #    / _check_protocol_slot_conflict / _print_protocol_menu / _proto_choice_to_tag
-#    / _collect_protocols_from_choices 已全部下线（「域名与证书 → 申请证书/配置表」第 1 项 改走 edit_nodes.py）。
+#    / _collect_protocols_from_choices 已全部下线（「域名与证书 → 申请证书/配置表 → 配置域名表」改走 edit_nodes.py）。
 #    保留仅为历史参照，**勿接线**：它们会写域名分配族（DOMAIN_REGISTRY/PROTO/PRIMARY）而不写配置表。
 collect_domains() {
     echo ""
@@ -2271,8 +2271,8 @@ print_domain_protocol_overview() {
     printf '%s\n' "${_body[@]}" | render_table "6,14,20,24"
 
     echo ""
-    log_info "上表「表行」= 配置表（「域名与证书 → 申请证书/配置表」第 1 项）里同一行的行号，两表行序一致"
-    log_info "  新增/修改域名：「域名与证书 → 申请证书/配置表」第 1 项 直接改对应行；第 8-10 行是备用空行，填了会自动入册"
+    log_info "上表「表行」= 配置表（「域名与证书 → 申请证书/配置表 → 配置域名表」）里同一行的行号，两表行序一致"
+    log_info "  新增/修改域名：「域名与证书 → 申请证书/配置表 → 配置域名表」直接改对应行；第 8-10 行是备用空行，填了会自动入册"
     log_info "  Reality 想从「借公共」改「自建」：在表第 3/4 行填一个自有域名（留空 = 借公共）"
 
     # 注册表里已登记却未挂任何协议标签的域
@@ -2331,7 +2331,7 @@ offer_reality_preassign() {
     fi
 
     echo ""
-    log_info "Reality 自建域预分配（只 earmark 候选域，不切 SNI；「协议服务 → Xray → 配置/重新配置」 选用自有域自建才真正切换）"
+    log_info "Reality 自建域预分配（只 earmark 候选域，不切 SNI；「协议服务 → Xray → 配置/重新配置」选用自有域自建才真正切换）"
     log_info "预分配候选 = 已入册 + 灰云直连 + 已发证书 + 无 CDN/naive/anytls/另一 Reality 占用"
 
     local _slot_line _slot_key _rest _slot_name _slot_tag _dom_key _pre_key
@@ -2349,7 +2349,7 @@ offer_reality_preassign() {
         if [[ -n "$_tbl_dom" || -n "$(get_state "$_dom_key" "")" ]]; then
             if [[ -z "$(get_state "$_dom_key" "")" && -n "$_tbl_dom" ]]; then
                 log_warn "${_slot_name} 在配置表里已有域名 ${_tbl_dom}，但 state 派生键为空 —— 已跳过预分配"
-                log_warn "  请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重跑一次以重建派生"
+                log_warn "  请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重跑一次以重建派生"
             fi
             continue
         fi
@@ -2362,7 +2362,7 @@ offer_reality_preassign() {
 
         echo ""
         if [[ -n "$_pre" ]]; then
-            log_info "${_slot_name} 当前预分配: ${_pre}（「协议服务 → Xray → 配置/重新配置」 启用前不改 SNI）"
+            log_info "${_slot_name} 当前预分配: ${_pre}（「协议服务 → Xray → 配置/重新配置」启用前不改 SNI）"
         else
             log_info "${_slot_name} 未预分配"
         fi
@@ -2372,7 +2372,7 @@ offer_reality_preassign() {
             echo "    ① Cloudflare 为该域新增灰云（仅 DNS）A/AAAA 指向本机"
             echo "    ② 在「域名与证书 → 申请证书/配置表」为该域签发证书"
             echo "    ③ 重跑配置表刷新流程预分配"
-            echo "    ④ 到「协议服务 → Xray → 配置/重新配置」 选『用自有域自建』即切换（SNI map / 伪装站自动重建）"
+            echo "    ④ 到「协议服务 → Xray → 配置/重新配置」选『用自有域自建』即切换（SNI map / 伪装站自动重建）"
             continue
         fi
 
@@ -2409,7 +2409,7 @@ offer_reality_preassign() {
             _tgt="${_cand[$(( _sel - 1 ))]:-}"
             if [[ -n "$_tgt" ]]; then
                 save_state "$_pre_key" "$_tgt"
-                log_info "已为 ${_slot_name} 预分配 ${_tgt}；到「协议服务 → Xray → 配置/重新配置」 选『用自有域自建』即启用（SNI/dest→本地伪装站）"
+                log_info "已为 ${_slot_name} 预分配 ${_tgt}；到「协议服务 → Xray → 配置/重新配置」选『用自有域自建』即启用（SNI/dest→本地伪装站）"
             fi
             continue
         fi
@@ -2428,13 +2428,13 @@ offer_reality_preassign() {
 #   <mode>   SNI 来源：self = 用该自有域自建；public = SNI/dest 借公共大站
 # 返回 0 成功；1 失败（已回滚或已中止，现场与调用前一致）
 #
-# 2026-10-02（规则 1）起**契约变更**：域名分配的唯一来源是「域名与证书 → 申请证书/配置表」第 1 项 的配置表。
+# 2026-10-02（规则 1）起**契约变更**：域名分配的唯一来源是「域名与证书 → 申请证书/配置表 → 配置域名表」的配置表。
 # 本函数现在只做三件事：
 #   ① 规则 3 冲突检测（命中即中止，一个字都不写）；
 #   ② 写 ${slot}_SNI_MODE —— 唯一的持久化写入；
 #   ③ 公共方向先备齐公共伪装参数（取不到即中止、不写任何东西），
 #      再级联重建 nginx/xray/订阅 + 产物断言，失败回滚。
-# **不再**写回配置表、不打/摘 reality 标签、不签证书 —— 旧行为会让「协议服务 → Xray → 配置/重新配置」 的一次
+# **不再**写回配置表、不打/摘 reality 标签、不签证书 —— 旧行为会让「协议服务 → Xray → 配置/重新配置」的一次
 # 选择」越权改掉 DOMAIN_PROTO / DOMAIN_PRIMARY / DOMAIN_REGISTRY。
 #
 # 为什么要事务：切换会动 state / nginx / xray / 订阅四处。中途失败若只停一半，会得到
@@ -2442,7 +2442,7 @@ offer_reality_preassign() {
 # 还原；xray 侧由 _sni_switch_rollback 按还原后的 state 重建 config.json 并重启。
 #
 # ⚠️ 证书前置责任已转移：self 方向要求该域**已有**证书，由规则 3 的
-#   _reality_sni_conflict_check 在动任何东西之前拦下并指路「域名与证书 → 申请证书/配置表」第 1 项（旧代码在这里现签，
+#   _reality_sni_conflict_check 在动任何东西之前拦下并指路「域名与证书 → 申请证书/配置表 → 配置域名表」（旧代码在这里现签，
 #   属「切换里签证」—— 已按要求移除）。
 # ⚠️ 已知取舍（有意为之）：public 方向**不删**该域的证书 / domain_<根>.ini / nginx 块
 #   （8322 落地块仍会生成并引用该证书）—— 证书按根域通配共享，删了会连坐别人的域；
@@ -2750,9 +2750,9 @@ refresh_domain_assignments() {
             log_warn "xhttp 和 gRPC 均解析到同一域名: ${XHTTP_DOMAIN}"
             log_warn "注册表中存在其他 CDN 候选域名: ${_other_cdn[*]}"
             # 规则 1（2026-10-02）：本流程**不再自动重新分配** —— 域名分配只能由
-            # 「域名与证书 → 申请证书/配置表」第 1 项 的配置表决定；且表里一行只放一个域名，代改必然与表分叉
-            # （下次跑「域名与证书 → 申请证书/配置表」第 1 项 的 _purge_stale_domains 会把新主域判为陈旧而静默回退）。
-            log_warn "请到「域名与证书 → 申请证书/配置表」第 1 项：把第 1 行（vless-xhttp）与第 2 行（vless-grpc）填成不同域名后重跑"
+            # 「域名与证书 → 申请证书/配置表 → 配置域名表」的配置表决定；且表里一行只放一个域名，代改必然与表分叉
+            # （下次跑「域名与证书 → 申请证书/配置表 → 配置域名表」的 _purge_stale_domains 会把新主域判为陈旧而静默回退）。
+            log_warn "请到「域名与证书 → 申请证书/配置表 → 配置域名表」：把第 1 行（vless-xhttp）与第 2 行（vless-grpc）填成不同域名后重跑"
             log_warn "  本次未改动任何 state；xhttp/gRPC 仍同域 ${XHTTP_DOMAIN}"
         fi
     fi
@@ -2764,7 +2764,7 @@ refresh_domain_assignments() {
         local hy_domain
         hy_domain="$(config_table_domain_for_slot hysteria2)" || hy_domain=""
         if [[ -z "$hy_domain" ]]; then
-            log_warn "配置表 Hysteria2 行未填域名 → 本次不分配（到「域名与证书 → 申请证书/配置表」第 1 项 在该行填域名后重跑本项）"
+            log_warn "配置表 Hysteria2 行未填域名 → 本次不分配（到「域名与证书 → 申请证书/配置表 → 配置域名表」在该行填域名后重跑本项）"
         elif domain_is_registered "$hy_domain"; then
             local hy_suffix hy_mode
             hy_suffix=$(echo "$hy_domain" | tr '.' '_')
@@ -2778,7 +2778,7 @@ refresh_domain_assignments() {
                 return 1
             fi
         else
-            log_error "配置表 Hysteria2 行填的 ${hy_domain} 不在 DOMAIN_REGISTRY 中；请到「域名与证书 → 申请证书/配置表」第 1 项 确认该域已在表里且已签发证书"
+            log_error "配置表 Hysteria2 行填的 ${hy_domain} 不在 DOMAIN_REGISTRY 中；请到「域名与证书 → 申请证书/配置表 → 配置域名表」确认该域已在表里且已签发证书"
         fi
     fi
 
@@ -3079,7 +3079,7 @@ _tsv_split() {
 #
 # 配置表数据文件路径。优先用 run_cert 已经算好的全局 TSV_FILE（它含「历史落点
 # 回退」的结果，与用户刚在 TUI 里看到的是同一份）；没有则按同一套兜底链自行解析
-# ——「域名与证书 → 申请证书/配置表」第 3 项等路径不经过 run_cert，那时 TSV_FILE 可能是空的。
+# ——「域名与证书 → 申请证书/配置表 → 刷新/修复域名协议分配」等路径不经过 run_cert，那时 TSV_FILE 可能是空的。
 # stdout 回传路径：本函数内不得调 log_*（全是裸 echo，会被调用方的 $(...) 捕获）。
 _config_table_file() {
     if [[ -n "${TSV_FILE:-}" ]]; then
@@ -3158,7 +3158,7 @@ config_table_mode_for_slot() {
 # 写表：把某个 Reality 槽在配置表「域名」列改成给定值（空串 = 留空 = 借公共大站）。
 # 用法: config_table_set_slot_domain <slot> <domain>     # slot ∈ xray-reality|xhttp-reality
 # 存在意义：表是这两个槽位 SNI 来源的唯一事实来源，切换来源必须连表一起改，
-# 否则下一次「配置域名表」（「域名与证书 → 申请证书/配置表」第 1 项）会按表把切换推翻（见 apply_reality_sni_switch 顶部注释）。
+# 否则下一次「域名与证书 → 申请证书/配置表 → 配置域名表」会按表把切换推翻（见 apply_reality_sni_switch 顶部注释）。
 #
 # ⚠️ 槽位词汇在本文件里有两套：交互/接口层用 cert.sh 的 `xray-reality` /
 #    `xhttp-reality`，写进表里的协议名却是 `vless-reality` /
@@ -3756,7 +3756,7 @@ EOF
     #     merge_domain_protocols）—— 只加不减，所以「把这个域从 reality 行挪走」
     #     不会摘掉它身上的 xray-reality/xhttp-reality 标签，rebuild 便继续把它当
     #     自建域、REALITY_DOMAIN 照旧填回来。结果就是表说「借公共」、state 却说
-    #     「自建」，正是「协议服务 → Xray → 配置/重新配置」 与表打架的根因（用户 2026-09-30 点名的那条）。
+    #     「自建」，正是「协议服务 → Xray → 配置/重新配置」与表打架的根因（用户 2026-09-30 点名的那条）。
     #     故此处对两个 Reality 槽补一次显式摘标签，让表真正说了算。
     if [[ -z "${primary_domains[xray-reality]:-}" || -z "${primary_domains[xhttp-reality]:-}" ]]; then
         if ! declare -F reality_untag_self_domain >/dev/null 2>&1; then
@@ -3774,7 +3774,7 @@ EOF
             log_warn "${_rz_tag} 在配置表里未填域名 → 摘除 ${_rz_cur} 的自建标签（= 切回借公共 SNI）"
             reality_untag_self_domain "$_rz_cur" "$_rz_tag" || true
         else
-            log_warn "xray 模块不可用，${_rz_cur} 的 ${_rz_tag} 标签可能残留（请到「协议服务 → Xray → 配置/重新配置」 处理）"
+            log_warn "xray 模块不可用，${_rz_cur} 的 ${_rz_tag} 标签可能残留（请到「协议服务 → Xray → 配置/重新配置」处理）"
         fi
     done
 

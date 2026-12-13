@@ -100,7 +100,7 @@ reset_cert_state() {
     log_warn "  · *_DOMAIN（XHTTP/GRPC/REALITY/XHTTP_REALITY/ANYTLS/HYSTERIA2/NAIVE）"
     log_warn "  · ALL_DOMAINS / CDN_DOMAINS / DIRECT_DOMAINS"
     log_warn "⚠️ 清空后**不会自动重建**（规则 1：脚本任何路径都不得自动改域名分配）；"
-    log_warn "   要恢复请到「域名与证书 → 申请证书/配置表」第 1 项 重新跑一次配置表编辑器。"
+    log_warn "   要恢复请到「域名与证书 → 申请证书/配置表 → 配置域名表」重新跑一次配置表编辑器。"
     local _uc_ok2
     read -rp "确认清空域名分配？输 yes 继续 [y/N]: " _uc_ok2
     if [[ "$_uc_ok2" != "yes" ]]; then
@@ -350,7 +350,7 @@ cleanup_cert_module() {
     save_state "CONF_SINGBOX" "0"
     reset_cert_state
     log_info "证书模块清理完成"
-    log_warn "域名分配已清空且**不会自动重建**（规则 1）：如需重新配置，请到「域名与证书 → 申请证书/配置表」第 1 项 跑一次配置表编辑器"
+    log_warn "域名分配已清空且**不会自动重建**（规则 1）：如需重新配置，请到「域名与证书 → 申请证书/配置表 → 配置域名表」跑一次配置表编辑器"
 }
 
 cleanup_xray_module() {
@@ -559,5 +559,5 @@ cleanup_all_modules() {
     rmdir "$STATE_DIR" 2>/dev/null || true
     log_info "全部模块清理完成"
     log_warn "state 已删除：域名分配**清完即空、不会自动重建**（规则 1）"
-    log_warn "  如需重新配置，请到「域名与证书 → 申请证书/配置表」第 1 项 跑一次配置表编辑器（表文件在 ${STATE_DIR:-/etc/xray-deploy}/.config.tsv）"
+    log_warn "  如需重新配置，请到「域名与证书 → 申请证书/配置表 → 配置域名表」跑一次配置表编辑器（表文件在 ${STATE_DIR:-/etc/xray-deploy}/.config.tsv）"
 }

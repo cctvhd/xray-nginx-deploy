@@ -273,7 +273,7 @@ _build_own_domain_zones() {
         #    `own_domain_zones=$(_build_own_domain_zones)`），告警必须走 stderr，
         #    用 log_warn（裸 echo）会把告警文字写进 unbound 配置。
         echo "[WARN] DIRECT_DOMAINS / CDN_DOMAINS 均为空：本地解析将不含自有域名的 local-zone" >&2
-        echo "[WARN]   若本机确实配了域名，请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重建派生；本流程不写 state" >&2
+        echo "[WARN]   若本机确实配了域名，请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重建派生；本流程不写 state" >&2
         echo "    # 暂无自有域名配置"
         return
     fi

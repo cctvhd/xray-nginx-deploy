@@ -1667,7 +1667,7 @@ generate_http_redirect_conf() {
     # 何时清：等域名表重建后重跑本函数，会用新列表原子覆盖。
     if [[ -z "$_all_domain_names" ]]; then
         log_warn "ALL_DOMAINS 为空：本次不生成 http_redirect.conf（否则 server_name 为空会导致 nginx -t 失败）"
-        log_warn "  若本机确实配了域名，请到「域名与证书 → 申请证书/配置表」第 1 项（或第 3 项）重建派生；旧 http_redirect.conf 原样保留"
+        log_warn "  若本机确实配了域名，请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重建派生；旧 http_redirect.conf 原样保留"
         return 0
     fi
 

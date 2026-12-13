@@ -19,6 +19,22 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/cctvhd/xray-nginx-deploy/main/install.sh)
 ```
 
+## 菜单结构
+
+主菜单按分类组织，动作完成后回到所在子菜单，按 `q` 返回上一级：
+
+- `0` 一键安装（全流程）
+- `1` 系统准备（内核升级 / 系统优化 / Unbound / WARP 凭证 / SELinux 管理）
+- `2` 域名与证书（申请证书 / 配置表、域名分配与到期）
+- `3` 协议服务（选组件 Nginx / Xray / Sing-Box / Hysteria2 / NaiveProxy / mosdns-x，再选安装 / 配置 / 重新配置 / 卸载）
+- `4` 升级组件
+- `5` 客户端订阅（生成链接 / 重置凭据）
+- `6` 安全加固（SSH / nftables / CrowdSec）
+- `7` 状态与诊断
+- `8` 维护（同步模块 / 系统清理 / 卸载清理 / 全部重装）
+
+旧平铺菜单的编号与字母快捷键已停用，新旧对照见 CHANGES.md 2026-12-13 条目。
+
 ## 功能模块
 - 自动识别系统和内核版本
 - 自动优化系统参数 (BBR/BBRv3)

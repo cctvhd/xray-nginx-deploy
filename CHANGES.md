@@ -1,4 +1,42 @@
-# 修改清单 — codex/proxy-kernel-service-tuning 分支
+# 修改清单
+
+## 2026-12-13 菜单重组（08d158c + 5031284）
+
+主菜单由平铺编号/字母快捷键改为分类子菜单（0 一键安装、1 系统准备、2 域名与证书、
+3 协议服务、4 升级组件、5 客户端订阅、6 安全加固、7 状态与诊断、8 维护、q 退出）。
+旧快捷键全部停用、不保留别名；动作完成后回到所在子菜单，q 返回上一级。
+单组件卸载新增二次确认（组件菜单与「维护 → 卸载/清理」共用同一入口），
+卸载子菜单改为循环。脚本内提示文案改用语义路径（如「协议服务 → Xray → 重新配置」），
+不再引用菜单编号。
+
+新旧对照（旧 → 新）：
+
+| 旧 | 新 | 旧 | 新 |
+|---|---|---|---|
+| 0 一键安装 | 0 | n 重新配置 Nginx | 3 → Nginx → 重新配置 |
+| 1 内核升级 | 1 → 内核升级 | x 重新配置 Xray | 3 → Xray → 重新配置 |
+| 2 系统优化 | 1 → 系统优化 | g 重新配置 Sing-Box | 3 → Sing-Box → 重新配置 |
+| 3 Unbound | 1 → Unbound | h 重新配置 Hysteria2 | 3 → Hysteria2 → 重新配置 |
+| 4 安装 Nginx | 3 → Nginx → 安装 | o Hysteria2 资源限制 | 3 → Hysteria2 → 资源限制 |
+| 5 申请证书 | 2 → 申请证书/配置表 | i 重新配置 NaiveProxy | 3 → NaiveProxy → 重新配置 |
+| 6 安装 Xray | 3 → Xray → 安装 | a 生成客户端链接 | 5 → 生成客户端链接 |
+| 7 安装 Sing-Box | 3 → Sing-Box → 安装 | k 重置凭据 | 5 → 重置全部凭据 |
+| 8 安装 Hysteria2 | 3 → Hysteria2 → 安装 | b 当前状态 | 7 → 当前状态 |
+| 9 安装 NaiveProxy | 3 → NaiveProxy → 安装 | l 域名分配与到期 | 2 → 域名分配与证书到期 |
+| y 安装 mosdns-x | 3 → mosdns-x → 安装 | c 配置健康检查 | 7 → 配置健康检查 |
+| 10 配置 Nginx | 3 → Nginx → 配置 | d SSH 加固 | 6 → SSH 检查/加固 |
+| 11 配置 Xray | 3 → Xray → 配置 | m SSH 公钥管理 | 6 → SSH 公钥管理 |
+| 12 配置 Sing-Box | 3 → Sing-Box → 配置 | f nftables 防火墙 | 6 → nftables 防火墙 |
+| 13 配置 Hysteria2 | 3 → Hysteria2 → 配置 | e CrowdSec 安装/配置 | 6 → CrowdSec 安装/配置 |
+| 14 配置 NaiveProxy | 3 → NaiveProxy → 配置 | j CrowdSec 更新 | 6 → CrowdSec 更新 |
+| w WARP 凭证 | 1 → WARP 凭证 | s 同步模块 | 8 → 同步模块 |
+| p SELinux 管理 | 1 → SELinux 管理 | v 升级组件 | 4 |
+| t 系统清理 | 8 → 系统清理/维护 | u 卸载/清理 | 8 → 卸载/清理 |
+| r 全部重装 | 8 → 全部重装 | q 退出 | q |
+
+---
+
+## 历史：codex/proxy-kernel-service-tuning 分支修改清单
 
 ## 第一批：安全与正确性修复
 
