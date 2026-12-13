@@ -5015,6 +5015,7 @@ _menu_print_expanded() {
             fi
         done
         if [[ -n "$line" ]]; then echo -e "$line"; fi
+        echo ""
     done
     return 0
 }
