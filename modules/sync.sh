@@ -84,7 +84,7 @@ for inbound in c.get("inbounds", []):
 
 for inbound in c.get("inbounds", []):
     stream = inbound.get("streamSettings", {})
-    if stream.get("security") == "reality":
+    if inbound.get("tag") == "reality-direct" and stream.get("security") == "reality":
         rs = stream.get("realitySettings", {})
         names = rs.get("serverNames") or []
         short_ids = rs.get("shortIds") or []
@@ -104,11 +104,23 @@ PY
         # 生成器不读它们（自建分支固定 dest→8321、serverNames=[REALITY_DOMAIN]，
         # 见 generate_xray_config），跳过回填不影响自建产物。故 self 下这三个键
         # 一概不回填。REALITY_SHORT_ID / REALITY_SPIDER_X 与 SNI 来源无关，照常。
+        # 防护二：借公共模式下 realitySettings.dest 是 dokodemo 自己的回环
+        # 监听地址（127.0.0.1:4431），从来不表示「借用的站点」。照常回填会把
+        # state 里选好的「站点:443」覆盖成回环值，下一轮复用判据判不可用、
+        # 被迫重选借用站点。故回环 dest 一概不回填（与生成器兜底的回环定义
+        # 一致：127.0.0.1 与 localhost 都算）。state 里若已是历史污染的回环
+        # 值，修复后第一轮仍会重选一次，之后保留值才开始复用。
+        # 注：回填的 REALITY_SERVER_NAMES 是 reality-direct 实际生效的列表，
+        # 生成器已剔除 xhttp 槽占用的 SNI（8320 不该接管 8325 的 SNI），故它
+        # 比选站时的原始池少那个名字；这是生效语义，不是累进损耗。
         local _snimode; _snimode=$(get_state "REALITY_SNI_MODE" "")
         while IFS='=' read -r key value; do
             [[ -n "${key:-}" ]] || continue
             if [[ "$_snimode" == "self" ]]; then
                 case "$key" in REALITY_DEST|REALITY_SNI|REALITY_SERVER_NAMES) continue ;; esac
+            fi
+            if [[ "$key" == "REALITY_DEST" && ( "$value" == 127.0.0.1:* || "$value" == localhost:* ) ]]; then
+                continue
             fi
             save_state "$key" "$value"
         done <<< "$xray_kv"
@@ -135,7 +147,7 @@ PY
 )
         while IFS='=' read -r key value; do
             [[ -n "${key:-}" ]] || continue
-            [[ -n "${key:-}" ]] && save_state "$key" "$value"
+            save_state "$key" "$value"
         done <<< "$sb_kv"
     fi
 }

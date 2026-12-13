@@ -256,7 +256,7 @@ reality_untag_self_domain() {
     declare -F load_domain_state >/dev/null 2>&1 && load_domain_state
     # 镜像同步到 /etc/cloudflare/domain_map.conf（防旧值残留导致下次启动自愈回填）
     declare -F save_domain_config >/dev/null 2>&1 && save_domain_config
-    log_info "${tag} 节点已切换为公共 SNI 模式（自建域名已摘除）"
+    log_info "${tag} 节点已摘除自建域名 ${domain} 的标签"
 }
 
 # ── Reality 节点：注册一个「自有域名」（公共 SNI → 自建域名模式）──
@@ -794,7 +794,7 @@ _reality_sni_conflict_check() {
 # 用法: _reality_prepare_public_params <tag> [force]   tag ∈ {xray-reality, xhttp-reality}
 # 返回 0 = 参数已就绪且已写入 state；1 = 未取到参数（**不改动该槽**），调用方取消切换。
 #
-# 复用判据（2026-10-02 增第 4 条）：dest 为空 / 指向本地伪装站 127.0.0.1:* /
+# 复用判据（2026-10-02 增第 4 条）：dest 为空 / 指向回环 127.0.0.1:* 或 localhost:* /
 # serverNames 含被摘掉的自建域 / **保留的站等于另一个 Reality 槽当前占用的站**
 # —— 任一命中即视为不可用，进入现场重选（候选已排除对方占用的站）。
 # 第 4 条堵的是：vless 自建期间保留的旧公共值（如 ethz.ch）恰被 xhttp 借走，
@@ -808,10 +808,10 @@ _reality_sni_conflict_check() {
 #             dokodemo 4431 目标与 reality serverNames；generate_sni_map 也按
 #             REALITY_SERVER_NAMES 往 443 分流里补 8320 路由
 #   · xhttp : XHTTP_REALITY_SNI → 其 dest 恒 = 该站点:443
-# 而这些键在「自建」期间会被 sync_hydrate_client_state（modules/sync.sh，由
-# do_client 触发）**按 live config.json 反向覆盖成自建值** —— dest 变
-# 127.0.0.1:8321、serverNames 变 [自建域]。所以「自建时保留公共回滚态、切回借公共
-# SNI 时直接复用」在实机上不成立：只要生成过一次客户端链接，保留的就已是自建值。
+# 这些键在「自建」期间由 sync_hydrate_client_state（modules/sync.sh，由
+# do_client 触发）的 self 防护跳过回填，公共回滚态得以保留；但保留值仍须
+# 在切换前过一遍复用判据（对方槽占用、历史回环污染等，见上），不可用时
+# 现场重选，避免级联重建时才发现参数不可用。
 _reality_prepare_public_params() {
     local tag="$1" force="${2:-}"
 
@@ -841,7 +841,7 @@ _reality_prepare_public_params() {
     # 尚未水合，裸展开 `${REALITY_DEST%%:*}` 会在 set -u 下报 unbound variable）
     local _dest_host="${REALITY_DEST:-}"; _dest_host="${_dest_host%%:*}"
     local _usable=1 _sn
-    [[ -z "${REALITY_DEST:-}" || "${REALITY_DEST}" == 127.0.0.1:* ]] && _usable=0
+    [[ -z "${REALITY_DEST:-}" || "${REALITY_DEST}" == 127.0.0.1:* || "${REALITY_DEST}" == localhost:* ]] && _usable=0
     for _sn in "${REALITY_SERVER_NAMES[@]}"; do
         [[ -n "$_sn" && "$_sn" == "${REALITY_DOMAIN:-}" ]] && _usable=0
     done
@@ -899,8 +899,8 @@ _reality_reset_public_params() {
 
     if [[ "$tag" == "xhttp-reality" ]]; then
         # xhttp 公共参数只有 XHTTP_REALITY_SNI（dest 恒=该站点:443）。它不会被
-        # sync_hydrate_client_state 覆盖（该函数只在第一个 reality 入站即
-        # reality-direct/vless 上 break），故空即真没选过 → 确定性补默认站点。
+        # sync_hydrate_client_state 覆盖（该函数按 tag=reality-direct 只回填
+        # vless 槽参数），故空即真没选过 → 确定性补默认站点。
         XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI" "")
         _peer=$(_reality_peer_station xhttp)
         # 复用判据多一条：保留值 == 另一个槽占用的站 → 视为不可用，重新挑（见下）
@@ -937,7 +937,7 @@ _reality_reset_public_params() {
     # 同 H20：dest 主机名必须带 :- 默认值（set -u 安全）
     local _dest_host="${REALITY_DEST:-}"; _dest_host="${_dest_host%%:*}"
     local _usable=1 _sn
-    [[ -z "${REALITY_DEST:-}" || "${REALITY_DEST}" == 127.0.0.1:* ]] && _usable=0
+    [[ -z "${REALITY_DEST:-}" || "${REALITY_DEST}" == 127.0.0.1:* || "${REALITY_DEST}" == localhost:* ]] && _usable=0
     for _sn in "${REALITY_SERVER_NAMES[@]}"; do
         [[ -n "$_sn" && -n "$_selfdom" && "$_sn" == "$_selfdom" ]] && _usable=0
     done
@@ -1154,9 +1154,9 @@ collect_reality_params() {
     # XHTTP_REALITY_SNI 必须重置：xhttp 自建时要置空（防残留把自建槽误当公共）。
     # REALITY_DEST / REALITY_SERVER_NAMES 不预清：vless 自建时生成器固定
     # dest→本地伪装站8321、serverNames=["REALITY_DOMAIN"]，不读它们。
-    # ⚠️ 别把它们当「公共模式回滚态」用：它们会被 sync_hydrate_client_state
-    #    按 live config.json 覆盖成自建值，切回借公共 SNI 时**不能**直接复用。
-    #    切公共前的备齐动作在 _reality_prepare_public_params（Stage A 里调）。
+    # 它们是「公共模式回滚态」：sync_hydrate_client_state 在 self 模式下
+    #    跳过这三个键、借公共时跳过回环 dest，不会再被 live config 覆盖。
+    #    切公共前的复用判据校验在 _reality_prepare_public_params（Stage A 里调）。
     # ========================================================
     # XHTTP_REALITY_SNI 只在 xhttp 自建时需要置空（防残留把自建槽误当公共）；
     # 借公共时下方会「复用 Stage A 已落 state 的值」或现场重选，先清会把值丢掉
@@ -1419,14 +1419,15 @@ generate_xray_config() {
         _reality_direct_sn="\"${REALITY_DOMAIN}\""
     else
         # dokodemo 的目标 = 借用的公共站。
-        # ⚠️ REALITY_DEST **不可信**：sync_hydrate_client_state（sync.sh:50）按活机
-        #    config.json 的 realitySettings.dest 回填它，而公共模式下那个字段是
-        #    dokodemo 自己的地址（127.0.0.1:4431）→ 下一轮生成把 dokodemo 的目标也
-        #    写成 127.0.0.1:4431 → **转发给自己**，借公共 SNI 的回落全部挂死。
-        #    2026-10-01 活机实测：`openssl s_client -connect 127.0.0.1:443 -servername
-        #    <借用站>` 一直挂到超时；对照组自建槽同一命令立刻返回伪装站证书。
-        #    故回环/空值一律改用 serverNames[0]（客户端真正会发的 SNI）+ 443，
-        #    与 xhttp 槽那份（直接用 XHTTP_REALITY_SNI）保持同一写法。
+        # ⚠️ 历史上 REALITY_DEST 会被 sync_hydrate_client_state 按活机
+        #    config.json 的 realitySettings.dest 回填成 dokodemo 自己的地址
+        #    （127.0.0.1:4431），下一轮生成把 dokodemo 目标也写成回环 →
+        #    **转发给自己**，借公共 SNI 的回落全部挂死（2026-10-01 活机实测：
+        #    openssl s_client 连借用站 SNI 一直挂到超时）。
+        #    sync 现已跳过回环 dest 回填；此处回环/空值改用 serverNames[0]
+        #    （客户端真正会发的 SNI）+ 443 的兜底作为防御保留，防旧 state
+        #    残留的回环值与其它写入路径污染。与 xhttp 槽那份（直接用
+        #    XHTTP_REALITY_SNI）保持同一写法。
         local _rdest_host="${REALITY_DEST%%:*}"
         local _rdest_port="${REALITY_DEST##*:}"
         if [[ -z "$_rdest_host" || "$_rdest_host" == "127.0.0.1" || "$_rdest_host" == "localhost" ]]; then
