@@ -3431,8 +3431,11 @@ restore_domain_table() {
 
 # ── 模块入口 ─────────────────────────────────────────────────
 run_cert() {
+    # 保存调用方的 errexit 状态并在返回时恢复：菜单子 shell 里 set -e 本被
+    # || 上下文抑制，无条件 set -e 会让后续全流程任意非零命令静默中断
+    local _saved_opts=$-
     set +e
-    trap "set -e" RETURN
+    trap '[[ "$_saved_opts" == *e* ]] && set -e || set +e' RETURN
     log_step "========== SSL 证书申请 =========="
 
     # 自动迁移旧格式 CF 账号文件
@@ -3877,5 +3880,5 @@ EOF
         echo ""
         refresh_domain_assignments
     fi
-    set -e
+    [[ "$_saved_opts" == *e* ]] && set -e || set +e
 }
