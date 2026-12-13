@@ -170,15 +170,18 @@ xmux_real = {'maxConcurrency': 1, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-
 cdn = {'xmux': xmux, 'xPaddingBytes': pad}
 real = {'xPaddingBytes': pad, 'xmux': xmux_real}
 for obj in (cdn, real):
-    s = json.dumps(obj, separators=(',', ':'))
-    print(s, urllib.parse.quote(s, safe=''), end=' ')
+    # 链接 extra 用 indent=2 美化（一行一个参数，客户端导入后可读）；
+    # JSON 空白合法，URL 编码后 %0A/%20 传递。显示用变量仍给紧凑版（read 按空白分词）。
+    compact = json.dumps(obj, separators=(',', ':'))
+    pretty = json.dumps(obj, indent=2)
+    print(compact, urllib.parse.quote(pretty, safe=''), end=' ')
 " 2>/dev/null || true)
     if [[ -z "${XHTTP_EXTRA_CDN_ENC:-}" ]]; then
         # python 失败时的兜底（padding 取默认值）
         XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-300"}'
-        XHTTP_EXTRA_CDN_ENC='%7B%22xmux%22%3A%7B%22maxConcurrency%22%3A%2216-32%22%2C%22cMaxReuseTimes%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%2C%22hKeepAlivePeriod%22%3A30%7D%2C%22xPaddingBytes%22%3A%22100-300%22%7D'
+        XHTTP_EXTRA_CDN_ENC='%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%20%2216-32%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%2C%0A%20%20%22xPaddingBytes%22%3A%20%22100-300%22%0A%7D'
         XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-300","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
-        XHTTP_EXTRA_REALITY_ENC='%7B%22xPaddingBytes%22%3A%22100-300%22%2C%22xmux%22%3A%7B%22maxConcurrency%22%3A1%2C%22cMaxReuseTimes%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%2C%22hKeepAlivePeriod%22%3A30%7D%7D'
+        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-300%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D'
     fi
 
     # CDN 节点分享链接的 encryption 参数（字符均为 URI 安全字符，无需编码）
