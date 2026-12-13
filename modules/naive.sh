@@ -519,7 +519,7 @@ configure_naive() {
         load_module nginx
     fi
     mkdir -p "/var/www/${NAIVE_DOMAIN}"
-    touch "/var/www/${NAIVE_DOMAIN}/.xray-deploy"
+    mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${NAIVE_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${NAIVE_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
     generate_fake_site "/var/www/${NAIVE_DOMAIN}" "${NAIVE_DOMAIN}" "naive"
     log_info "本地伪装站: /var/www/${NAIVE_DOMAIN}"
 

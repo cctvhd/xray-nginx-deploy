@@ -145,7 +145,7 @@ create_nginx_dirs() {
 
     for domain in "${ALL_DOMAINS[@]}"; do
         mkdir -p "/var/www/${domain}"
-        touch "/var/www/${domain}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${domain}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${domain}" >> /etc/xray-deploy/managed-webroots.list
         chmod 755 "/var/www/${domain}"
     done
 
@@ -1611,7 +1611,7 @@ _purge_orphan_webroots() {
         _name=$(basename "$_dir")
         [[ "$_name" == *.* ]] || continue           # 非域名目录不动
         [[ -n "${_keep[$_name]:-}" ]] && continue    # 表内或仍被引用
-        [[ -f "${_dir}.xray-deploy" ]] || continue   # 只删脚本建的（带标记）
+        grep -qxF "${_dir%/}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || continue  # 只删脚本建的（列表在网站目录外，避免标记文件被 HTTP 访问成特征）
         rm -rf "$_dir"
         log_info "已删除配置表不再引用的伪装站目录: /var/www/${_name}"
     done
@@ -1785,7 +1785,7 @@ generate_servers_conf() {
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${xhttp_root}"
 
         mkdir -p "/var/www/${XHTTP_DOMAIN}"
-        touch "/var/www/${XHTTP_DOMAIN}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${XHTTP_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${XHTTP_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${XHTTP_DOMAIN}" "${XHTTP_DOMAIN}" "xray-xhttp"
 
         # 同域名合并：xhttp 与 gRPC 共用同一域名时，gRPC location 并入此 server 块
@@ -2015,7 +2015,7 @@ CONF
 
         # webroot 模板照常生成（/_fake 内部路径用它；主站 location / 才跟随伪装类型）。
         mkdir -p "/var/www/${_hy2_domain}"
-        touch "/var/www/${_hy2_domain}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${_hy2_domain}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${_hy2_domain}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${_hy2_domain}" "${_hy2_domain}" "hysteria2"
 
         # 按伪装类型生成 location / 的内容。
@@ -2080,7 +2080,7 @@ CONF
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${grpc_root}"
 
         mkdir -p "/var/www/${GRPC_DOMAIN}"
-        touch "/var/www/${GRPC_DOMAIN}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${GRPC_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${GRPC_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${GRPC_DOMAIN}" "${GRPC_DOMAIN}" "xray-grpc"
 
         cat >> "$_out" << CONF
@@ -2222,7 +2222,7 @@ CONF
         # 落地站也要有自己的伪装站：按 (域名, 协议) 分配唯一模板
         if [[ -n "${_proto:-}" ]]; then
             mkdir -p "/var/www/${_dom}"
-        touch "/var/www/${_dom}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${_dom}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${_dom}" >> /etc/xray-deploy/managed-webroots.list
             generate_fake_site "/var/www/${_dom}" "$_dom" "$_proto"
         fi
 
@@ -2275,7 +2275,7 @@ CONF
         [[ -z "$reality_cert_path" ]] && reality_cert_path="/etc/letsencrypt/live/${reality_root}"
 
         mkdir -p "/var/www/${REALITY_DOMAIN}"
-        touch "/var/www/${REALITY_DOMAIN}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${REALITY_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${REALITY_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${REALITY_DOMAIN}" "${REALITY_DOMAIN}" "xray-reality"
 
         cat >> "$_out" << CONF
@@ -2321,7 +2321,7 @@ CONF
         [[ -z "$xhttp_reality_cert_path" ]] && xhttp_reality_cert_path="/etc/letsencrypt/live/${xhttp_reality_root}"
 
         mkdir -p "/var/www/${XHTTP_REALITY_DOMAIN}"
-        touch "/var/www/${XHTTP_REALITY_DOMAIN}/.xray-deploy"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${XHTTP_REALITY_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${XHTTP_REALITY_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${XHTTP_REALITY_DOMAIN}" "${XHTTP_REALITY_DOMAIN}" "xhttp-reality"
 
         cat >> "$_out" << CONF
