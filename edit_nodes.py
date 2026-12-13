@@ -421,6 +421,94 @@ def set_slot_cli(argv):
     return 1
 
 
+def _cf_zones(token):
+    """调 CF API 列该令牌能管的 zone；失败返回 None。"""
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            "https://api.cloudflare.com/client/v4/zones?per_page=50",
+            headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = json.load(r)
+        if body.get("success"):
+            return [z["name"] for z in body.get("result", [])]
+    except Exception:
+        pass
+    return None
+
+
+def wizard():
+    """分步向导：令牌 → 域名分配 → 只读确认。表格格式不变，老表格 --table。"""
+    load_file()
+    print(f"域名配置向导（{LOAD_NOTE}）")
+    print("每步回车 = 沿用当前值；输入 q 退出不保存。\n")
+
+    # 1) 令牌：收集现有唯一令牌，逐个确认/替换，可新增
+    tokens = []
+    for row in data:
+        if row[0] and row[0] not in tokens:
+            tokens.append(row[0])
+    print(f"── 第 1 步：Cloudflare API 令牌（现有 {len(tokens)} 个）──")
+    new_tokens = []
+    for i, tok in enumerate(tokens, 1):
+        zones = _cf_zones(tok)
+        zone_txt = f"可管域名: {', '.join(zones)}" if zones else "（未能验证/无 zone）"
+        print(f"  账号{i}: {tok[:8]}… {zone_txt}")
+        ans = input(f"  账号{i} 令牌 [回车沿用 / 粘贴新令牌替换 / d 删除]: ").strip()
+        if ans.lower() == "q":
+            print("已退出，未保存。"); return
+        if ans.lower() == "d":
+            continue
+        new_tokens.append(ans or tok)
+    while True:
+        ans = input("  新增账号令牌 [回车跳过]: ").strip()
+        if not ans:
+            break
+        zones = _cf_zones(ans)
+        print(f"    {'可管域名: ' + ', '.join(zones) if zones else '⚠ 未能验证该令牌'}")
+        new_tokens.append(ans)
+    # 令牌写回：按原位置顺序替换，新增的放第一个空令牌行
+    old_tokens = tokens[:]
+    for row in data:
+        if row[0] in old_tokens:
+            idx = old_tokens.index(row[0])
+            row[0] = new_tokens[idx] if idx < len(new_tokens) else ""
+    extra = new_tokens[len(old_tokens):]
+    for row in data:
+        if extra and not row[0]:
+            row[0] = extra.pop(0)
+
+    # 2) 域名分配：逐协议问域名+模式，默认值=当前值
+    print("\n── 第 2 步：域名分配 ──")
+    print("Reality 两行：填域名=自有域自建，留空=借公共大站 SNI")
+    for r in range(FIXED_ROWS):
+        proto, dom, mode = data[r][1], data[r][2], data[r][3]
+        ans = input(f"  {proto} 域名 [{dom or '空'}]: ").strip()
+        if ans.lower() == "q":
+            print("已退出，未保存。"); return
+        if ans:
+            data[r][2] = "" if ans == "-" else ans
+        ans = input(f"    模式 1=cdn 2=直连 [{mode}]: ").strip()
+        if ans == "1":
+            data[r][3] = "cdn"
+        elif ans == "2":
+            data[r][3] = "直连"
+
+    # 3) 只读确认（令牌不明文）
+    print("\n── 第 3 步：确认 ──")
+    for r in range(FIXED_ROWS):
+        print(f"  {data[r][1]:<22} {data[r][2] or '(空)':<24} {data[r][3]}")
+    if any(r[2] == "example.com" for r in data):
+        print("⚠ 还有一行是内置占位符 example.com，这样保存会删掉本机已注册的全部证书！")
+    ans = input("保存？[Y/n]: ").strip().lower()
+    if ans in ("", "y", "yes"):
+        save_file()
+        print(f"【保存成功】{SAVE_FILE}")
+    else:
+        print("未保存。")
+
+
 def main(stdscr):
     load_file()
     curses.curs_set(0)
@@ -474,4 +562,11 @@ if __name__ == "__main__":
     # --set-slot 走非交互分支，绝不进 curses（脚本流程里调用，没有 tty）
     if "--set-slot" in sys.argv:
         sys.exit(set_slot_cli(sys.argv))
-    curses.wrapper(main)
+    if "--table" in sys.argv:
+        curses.wrapper(main)
+    else:
+        try:
+            wizard()
+        except (EOFError, KeyboardInterrupt):
+            print("
+已退出，未保存。")
