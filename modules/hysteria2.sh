@@ -1140,8 +1140,8 @@ HOOK
 
     # 生成链接
     local hy2_pass_encoded obfs_pass_encoded
-    hy2_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$HY2_PASS\" 2>/dev/null || echo "${HY2_PASS}")
-    obfs_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$obfs_pass\" 2>/dev/null || echo "${obfs_pass}")
+    hy2_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$HY2_PASS" 2>/dev/null || echo "${HY2_PASS}")
+    obfs_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$obfs_pass" 2>/dev/null || echo "${obfs_pass}")
 
     local hy2_url_extra="sni=${HY2_DOMAIN}&insecure=0"
     [[ "${portHoppingStatus}" == "true" ]] && hy2_url_extra+="&mport=${portHoppingStart}-${portHoppingEnd}"

@@ -342,7 +342,11 @@ CONF
         return 1
     fi
     mkdir -p /etc/sing-box
-    [[ -f /etc/sing-box/config.json ]] && cp -a /etc/sing-box/config.json /etc/sing-box/config.json.bak
+    if [[ -f /etc/sing-box/config.json ]]; then
+        cp -a /etc/sing-box/config.json /etc/sing-box/config.json.bak
+        chmod --reference=/etc/sing-box/config.json "${_tmp_dir}/config.json" 2>/dev/null || true
+        chown --reference=/etc/sing-box/config.json "${_tmp_dir}/config.json" 2>/dev/null || true
+    fi
     mv "${_tmp_dir}/config.json" /etc/sing-box/config.json
     rm -rf "$_tmp_dir"
 

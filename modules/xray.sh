@@ -1420,8 +1420,7 @@ generate_xray_config() {
     # PROXY 头开关：每次生成从 state 读最新值（不覆盖用户 config.env 设置）
     DECOY_SELF_PROXY_PROTOCOL=$(get_state "DECOY_SELF_PROXY_PROTOCOL" "0")
     local _real_conf="${OUT_DIR:-/usr/local/etc/xray}/config.json"
-    local _tmp_dir; _tmp_dir=$(mktemp -d)
-    local _conf_path="${_tmp_dir}/config.json"
+    local _tmp_dir="" _conf_path=""
 
     # 读取延迟档位参数（无 state 时使用中延迟默认值）
     if declare -F load_latency_params &>/dev/null; then
@@ -1684,7 +1683,7 @@ XHTTPIN
                 "outboundTag": "block"
             },'
 
-    mkdir -p "$(dirname "${_conf_path}")"
+    _tmp_dir=$(mktemp -d); _conf_path="${_tmp_dir}/config.json"
 
     # 自有域名走本地 Unbound 解析：避免每次触发 DNS 回落警告刷屏（DK2 日志治理）。
     # 根域名从 state 的 DIRECT/CDN 清单派生，绝不在脚本里写死真实域名。
@@ -1940,11 +1939,18 @@ PYEOF
     fi
     if command -v xray >/dev/null 2>&1 && ! xray run -test -config "$_conf_path" >/dev/null 2>&1; then
         log_error "Xray 临时配置校验失败，拒绝生效（旧配置未动）"
+        xray run -test -config "$_conf_path" || true
+        chown xray:xray /var/log/xray/error.log 2>/dev/null || true
         rm -rf "$_tmp_dir"
         return 1
     fi
+    chown xray:xray /var/log/xray/error.log 2>/dev/null || true
     mkdir -p "$(dirname "$_real_conf")"
-    [[ -f "$_real_conf" ]] && cp -a "$_real_conf" "${_real_conf}.bak"
+    if [[ -f "$_real_conf" ]]; then
+        cp -a "$_real_conf" "${_real_conf}.bak"
+        chmod --reference="$_real_conf" "$_conf_path" 2>/dev/null || true
+        chown --reference="$_real_conf" "$_conf_path" 2>/dev/null || true
+    fi
     mv "$_conf_path" "$_real_conf"
     rm -rf "$_tmp_dir"
 
@@ -2000,7 +2006,7 @@ run_xray() {
     log_step "========== Xray 安装配置 =========="
     install_xray || return 1
     generate_xray_params
-    collect_reality_params
+    collect_reality_params || return 1
     generate_xray_config || return 1
     start_xray || return 1
     log_info "========== Xray 安装配置完成 =========="
@@ -2009,7 +2015,7 @@ run_xray() {
     echo "  UUID:         ${XRAY_UUID}"
     echo "  公钥:         ${XRAY_PUBLIC_KEY}"
     echo "  xhttp路径:    ${XHTTP_PATH}"
-    if [[ "${REALITY_SNI_MODE:-}" == "public" ]]; then
+    if _reality_slot_borrows_public xray-reality; then
         echo "  Reality dest: ${REALITY_DEST}"
     else
         echo "  Reality SNI:  自建（${REALITY_DOMAIN:-}）"
