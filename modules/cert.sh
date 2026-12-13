@@ -3440,7 +3440,7 @@ run_cert() {
     # || 上下文抑制，无条件 set -e 会让后续全流程任意非零命令静默中断
     local _saved_opts=$-
     set +e
-    trap '[[ "$_saved_opts" == *e* ]] && set -e || set +e' RETURN
+    trap 'trap - RETURN; [[ "${_saved_opts:-}" == *e* ]] && set -e || set +e' RETURN
     log_step "========== SSL 证书申请 =========="
 
     # 自动迁移旧格式 CF 账号文件
