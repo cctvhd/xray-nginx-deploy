@@ -2111,14 +2111,14 @@ _ensure_wgcf() {
 
 done_return() {
     echo ""
-    read -rp "按回车返回主菜单..." _ || true
+    read -rp "按回车继续..." _ || true
 }
 
 run_menu_action() {
     local name="$1"
     shift
     "$@" || {
-        log_warn "${name} 执行失败或中断，已返回主菜单"
+        log_warn "${name} 执行失败或中断"
         sleep 1
     }
 }
@@ -4123,7 +4123,7 @@ do_upgrade_menu() {
         echo "  l. 查看最近升级状态/日志"
         echo "  t. 实时跟踪最近一次升级（tail -f）"
         echo "  a. 自动升级设置（每 N 天检查一次）"
-        echo "  q. 返回主菜单"
+        echo "  q. 返回上一级"
         echo ""
         echo "  升级会在 screen 或 nohup 后台运行，SSH 断开不影响任务。"
         echo ""
@@ -4202,59 +4202,72 @@ do_upgrade_menu() {
     done
 }
 
-do_uninstall_menu() {
-    clear
-    echo ""
-    echo -e "${BLUE}================ 清理 / 卸载 ================${NC}"
-    echo "  1. 清理 System 优化"
-    echo "  2. 清理 Unbound"
-    echo "  3. 清理 Nginx"
-    echo "  4. 清理证书 / Cloudflare 配置"
-    echo "  5. 清理 Xray"
-    echo "  6. 清理 Sing-Box"
-    echo "  7. 清理 Hysteria2"
-    echo "  8. 清理 NaiveProxy"
-    echo "  9. 清理 Cloudflare WARP"
-    echo "  10. 清理全部"
-    echo "  11. 清理 CrowdSec"
-    echo "  12. 清理 nftables 防火墙"
-    echo "  13. 清理 mosdns-x（DoH 后端，含 DoH 入口）"
-    echo "  q. 返回主菜单"
-    echo ""
-    read -rp "  请选择: " cleanup_choice
-    echo ""
-
+# 单组件卸载：二次确认后复用 uninstall 模块的 cleanup_*（协议组件菜单与
+# 维护→卸载子菜单共用同一入口，避免两处行为漂移）。
+do_cleanup_component() {
+    local label="$1" func="$2" c
+    read -rp "确认卸载/清理 ${label}？将删除其配置，确认继续吗？[y/N]: " c
+    [[ "${c,,}" != "y" ]] && return 0
     load_module uninstall
+    run_menu_action "卸载 ${label}" "$func"
+    done_return
+}
 
-    case "$cleanup_choice" in
-        1) cleanup_system_module ;;
-        2) cleanup_unbound_module ;;
-        3) cleanup_nginx_module ;;
-        4) cleanup_cert_module ;;
-        5) cleanup_xray_module ;;
-        6) cleanup_singbox_module ;;
-        7) cleanup_hysteria2_module ;;
-        8) cleanup_naive_module ;;
-        9) cleanup_warp_module ;;
-       10)
-            read -rp "这会删除本脚本生成的大部分服务、配置和证书，确认继续吗？[y/N]: " confirm_cleanup
-            if [[ "${confirm_cleanup,,}" != "y" ]]; then
-                return
-            fi
-            cleanup_all_modules
-            rm -f "$STATE_FILE"
-            init_state
-            ;;
-       11) cleanup_crowdsec_module ;;
-       12) cleanup_firewall_module ;;
-       13) cleanup_mosdns_module ;;
-        q|Q)
-            ;;
-        *)
-            log_error "无效选择"
-            sleep 1
-            ;;
-    esac
+do_uninstall_menu() {
+    while true; do
+        clear
+        echo ""
+        echo -e "${BLUE}================ 清理 / 卸载 ================${NC}"
+        echo "  1. 清理 System 优化"
+        echo "  2. 清理 Unbound"
+        echo "  3. 清理 Nginx"
+        echo "  4. 清理证书 / Cloudflare 配置"
+        echo "  5. 清理 Xray"
+        echo "  6. 清理 Sing-Box"
+        echo "  7. 清理 Hysteria2"
+        echo "  8. 清理 NaiveProxy"
+        echo "  9. 清理 Cloudflare WARP"
+        echo "  10. 清理全部"
+        echo "  11. 清理 CrowdSec"
+        echo "  12. 清理 nftables 防火墙"
+        echo "  13. 清理 mosdns-x（DoH 后端，含 DoH 入口）"
+        echo "  q. 返回上一级"
+        echo ""
+        local cleanup_choice
+        read -rp "  请选择: " cleanup_choice
+        echo ""
+
+        case "$cleanup_choice" in
+            1) do_cleanup_component "System 优化" cleanup_system_module ;;
+            2) do_cleanup_component "Unbound" cleanup_unbound_module ;;
+            3) do_cleanup_component "Nginx" cleanup_nginx_module ;;
+            4) do_cleanup_component "证书 / Cloudflare 配置" cleanup_cert_module ;;
+            5) do_cleanup_component "Xray" cleanup_xray_module ;;
+            6) do_cleanup_component "Sing-Box" cleanup_singbox_module ;;
+            7) do_cleanup_component "Hysteria2" cleanup_hysteria2_module ;;
+            8) do_cleanup_component "NaiveProxy" cleanup_naive_module ;;
+            9) do_cleanup_component "Cloudflare WARP" cleanup_warp_module ;;
+           10)
+                local confirm_cleanup
+                read -rp "这会删除本脚本生成的大部分服务、配置和证书，确认继续吗？[y/N]: " confirm_cleanup
+                if [[ "${confirm_cleanup,,}" == "y" ]]; then
+                    load_module uninstall
+                    cleanup_all_modules
+                    rm -f "$STATE_FILE"
+                    init_state
+                    done_return
+                fi
+                ;;
+           11) do_cleanup_component "CrowdSec" cleanup_crowdsec_module ;;
+           12) do_cleanup_component "nftables 防火墙" cleanup_firewall_module ;;
+           13) do_cleanup_component "mosdns-x" cleanup_mosdns_module ;;
+            q|Q) return ;;
+            *)
+                log_error "无效选择"
+                sleep 1
+                ;;
+        esac
+    done
 }
 
 do_cleanup() {
@@ -4485,6 +4498,7 @@ do_reconf_nginx() {
 		log_warn "请从主菜单依次执行："
 		log_warn "  x → 重新配置 Xray"
 		log_warn "  g → 重新配置 Sing-Box（如已安装）"
+		done_return
 	fi
 }
 
@@ -4596,7 +4610,7 @@ do_selinux_mgmt() {
     case "$status" in
         Enforcing)
             echo "  1. 切换到 Permissive 模式"
-            echo "  q. 返回主菜单"
+            echo "  q. 返回上一级"
             echo ""
             read -rp "  请选择 [1/q]: " mgmt_choice
             case "${mgmt_choice:-}" in
@@ -4612,7 +4626,7 @@ do_selinux_mgmt() {
         Permissive)
             if $ports_ok && $bool_ok; then
                 echo "  1. 切换到 Enforcing 模式（策略已就绪）"
-                echo "  q. 返回主菜单"
+                echo "  q. 返回上一级"
                 echo ""
                 read -rp "  请选择 [1/q]: " mgmt_choice
                 case "${mgmt_choice:-}" in
@@ -4627,7 +4641,7 @@ do_selinux_mgmt() {
             else
                 echo "  1. 切换到 Enforcing 模式（策略不完整，不建议）"
                 echo "  2. 先修复缺失的 SELinux 策略再切换"
-                echo "  q. 返回主菜单"
+                echo "  q. 返回上一级"
                 echo ""
                 read -rp "  请选择: " mgmt_choice
                 case "${mgmt_choice:-}" in
@@ -4659,7 +4673,7 @@ do_selinux_mgmt() {
     esac
 
     echo ""
-    read -rp "按回车返回主菜单..." _
+    read -rp "按回车继续..." _
     return
 }
 
@@ -4674,6 +4688,252 @@ do_reinstall_all() {
     rm -f "$STATE_FILE"
     init_state
     run_full_install_flow
+    done_return
+}
+
+# ── 菜单（分类子菜单）──────────────────────────────────────
+# 动作函数均为既有 do_*，本段只做显示与分发；动作完成后回到所在子菜单，
+# q 返回上一级。旧平铺菜单的编号/字母快捷键已一次性切换、不保留别名。
+
+_menu_header() {
+    clear
+    echo ""
+    echo -e "${BLUE}================ $1 ================${NC}"
+    echo ""
+}
+
+_menu_invalid() {
+    log_error "无效选择"
+    sleep 1
+}
+
+menu_system() {
+    while true; do
+        _menu_header "系统准备"
+        echo "  1. 内核升级"
+        echo "  2. 系统优化"
+        echo "  3. Unbound（安装并配置）"
+        echo "  4. WARP 凭证（Xray / Sing-Box 配置前需要）"
+        echo "  5. SELinux 管理（仅 RHEL 系）"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1) run_menu_action "内核升级" do_upgrade_kernel ;;
+            2) run_menu_action "系统优化" do_optimize_system ;;
+            3) run_menu_action "安装 Unbound" do_inst_unbound ;;
+            4) run_menu_action "配置 WARP" do_warp ;;
+            5) run_menu_action "SELinux 管理" do_selinux_mgmt ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_domain() {
+    while true; do
+        _menu_header "域名与证书"
+        echo "  1. 申请证书 / 配置表"
+        echo "  2. 域名分配与证书到期"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1) run_menu_action "申请证书" do_inst_cert ;;
+            2)
+                run_menu_action "域名分配与证书到期" show_domain_allocation
+                read -rp "按回车继续..." _
+                ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+# 协议组件操作菜单：1 安装 / 2 配置 / 3 重新配置 / [额外项] / 卸载。
+# mosdns-x 安装已含配置，无配置/重新配置，编号为 1 安装 / 2 卸载（不对齐占位）。
+menu_component() {
+    local title="$1" inst="$2" conf="$3" reconf="$4" cleanup="$5"
+    local extra_label="${6:-}" extra_func="${7:-}"
+    while true; do
+        _menu_header "协议服务 → ${title}"
+        if [[ -z "$conf" ]]; then
+            echo "  1. 安装 ${title}（已含配置）"
+            echo "  2. 卸载 ${title}"
+        else
+            echo "  1. 安装 ${title}"
+            echo "  2. 配置 ${title}"
+            echo "  3. 重新配置 ${title}（先清理再生成）"
+            if [[ -n "$extra_func" ]]; then
+                echo "  4. ${extra_label}"
+                echo "  5. 卸载 ${title}"
+            else
+                echo "  4. 卸载 ${title}"
+            fi
+        fi
+        echo "  q. 返回协议服务"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1) run_menu_action "安装 ${title}" "$inst" ;;
+            2)
+                if [[ -z "$conf" ]]; then
+                    do_cleanup_component "$title" "$cleanup"
+                else
+                    run_menu_action "配置 ${title}" "$conf"
+                fi
+                ;;
+            3)
+                if [[ -n "$reconf" ]]; then
+                    run_menu_action "重新配置 ${title}" "$reconf"
+                else
+                    _menu_invalid
+                fi
+                ;;
+            4)
+                if [[ -n "$extra_func" ]]; then
+                    run_menu_action "$extra_label" "$extra_func"
+                    done_return
+                elif [[ -n "$conf" ]]; then
+                    do_cleanup_component "$title" "$cleanup"
+                else
+                    _menu_invalid
+                fi
+                ;;
+            5)
+                if [[ -n "$extra_func" ]]; then
+                    do_cleanup_component "$title" "$cleanup"
+                else
+                    _menu_invalid
+                fi
+                ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_protocol() {
+    while true; do
+        _menu_header "协议服务"
+        echo "  1. Nginx"
+        echo "  2. Xray"
+        echo "  3. Sing-Box"
+        echo "  4. Hysteria2"
+        echo "  5. NaiveProxy"
+        echo "  6. mosdns-x"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择组件: " choice
+        echo ""
+        case "$choice" in
+            1) menu_component "Nginx" do_inst_nginx do_conf_nginx do_reconf_nginx cleanup_nginx_module ;;
+            2) menu_component "Xray" do_inst_xray do_conf_xray do_reconf_xray cleanup_xray_module ;;
+            3) menu_component "Sing-Box" do_inst_singbox do_conf_singbox do_reconf_singbox cleanup_singbox_module ;;
+            4) menu_component "Hysteria2" do_inst_hysteria2 do_conf_hysteria2 do_reconf_hysteria2 cleanup_hysteria2_module \
+                   "设置 Hysteria2 资源限制（CPU/内存）" do_set_hysteria2_limits ;;
+            5) menu_component "NaiveProxy" do_inst_naive do_conf_naive do_reconf_naive cleanup_naive_module ;;
+            6) menu_component "mosdns-x" do_inst_mosdns "" "" cleanup_mosdns_module ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_client() {
+    while true; do
+        _menu_header "客户端订阅"
+        echo "  1. 生成客户端链接"
+        echo "  2. 重置全部凭据（旧订阅失效）"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1) run_menu_action "生成客户端链接" do_client ;;
+            2) run_menu_action "重置所有节点凭据并生成新订阅" do_reset_client_credentials ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_security() {
+    while true; do
+        _menu_header "安全加固"
+        echo "  1. SSH 检查 / 加固"
+        echo "  2. SSH 公钥管理"
+        echo "  3. nftables 防火墙"
+        echo "  4. CrowdSec 安装 / 配置"
+        echo "  5. CrowdSec 更新"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1) run_menu_action "SSH 登录安全检查/加固" do_security_ssh ;;
+            2) run_menu_action "SSH 公钥管理" do_security_keys ;;
+            3) run_menu_action "nftables 防火墙安装/配置" do_firewall_nftables ;;
+            4) run_menu_action "CrowdSec 安装/配置" do_crowdsec_install_config ;;
+            5) run_menu_action "CrowdSec 更新" do_crowdsec_update ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_status() {
+    while true; do
+        _menu_header "状态与诊断"
+        echo "  1. 当前状态"
+        echo "  2. 配置健康检查"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1)
+                run_menu_action "查看状态" show_status
+                read -rp "按回车继续..." _
+                ;;
+            2) run_menu_action "配置健康检查" do_preflight_report ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_maintenance() {
+    while true; do
+        _menu_header "维护"
+        echo "  1. 同步模块"
+        echo "  2. 系统清理 / 维护"
+        echo "  3. 卸载 / 清理"
+        echo "  4. 全部重装（先清理再执行全流程）"
+        echo "  q. 返回主菜单"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice
+        echo ""
+        case "$choice" in
+            1) run_menu_action "同步模块" do_sync_modules ;;
+            2) run_menu_action "系统清理" do_cleanup ;;
+            3) run_menu_action "卸载/清理" do_uninstall_menu ;;
+            4) run_menu_action "全部重装" do_reinstall_all ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
 }
 
 # ── 主循环 ─────────────────────────────────────────────────
@@ -4688,108 +4948,35 @@ main_menu_loop() {
 
         show_status
 
-        echo "  === 安装 ==="
-        echo "  1. 升级内核"
-        echo "  2. 优化系统"
-        echo "  3. 安装并配置 Unbound"
-        echo "  4. 安装 Nginx"
-        echo "  5. 申请 SSL 证书"
-        echo "  6. 安装 Xray"
-        echo "  7. 安装 Sing-Box"
-        echo "  8. 安装 Hysteria2"
-        echo "  9. 安装 NaiveProxy"
-        echo "  y. 安装 mosdns-x（DoH 入口：装后端 + 配置入口域名/路径）"
-        echo ""
-        echo "  === 配置 ==="
-        echo "  10. 配置 Nginx"
-        echo "  11. 配置 Xray"
-        echo "  12. 配置 Sing-Box"
-        echo "  13. 配置 Hysteria2"
-        echo "  14. 配置 NaiveProxy"
-        echo " n. 重新配置 Nginx（先清理再生成）"
-        echo " x. 重新配置 Xray（先清理再生成）"
-        echo " g. 重新配置 Sing-Box（先清理再生成）"
-        echo " h. 重新配置 Hysteria2（先清理再生成）"
-        echo " o. 设置 Hysteria2 资源限制（CPU/内存）"
-        echo " i. 重新配置 NaiveProxy（先清理再生成）"
-        echo ""
-        echo "  === 其他 ==="
-        echo "  a. 生成客户端链接"
-        echo "  k. 重置所有节点凭据并生成新订阅"
-        echo "  b. 查看当前状态"
-        echo "  l. 查看域名分配与证书到期"
-        echo "  c. 检查配置健康（preflight）"
-        echo "  d. SSH 登录安全检查/加固"
-        echo "  m. SSH 公钥管理（查看/追加/替换）"
-        echo "  f. nftables 防火墙安装/配置"
-        echo "  e. CrowdSec 安装/配置"
-        echo "  j. CrowdSec 更新"
-        echo "  s. 同步/更新模块到本地缓存"
-        echo "  v. 升级组件（后台运行）"
-        echo "  w. 配置 WARP WireGuard 凭证（步骤 11/12 的前置依赖）"
-        echo "  u. 卸载 / 清理模块"
-        echo "  t. 系统清理 / 维护（日志·缓存·kdump·旧内核体检）"
-        echo "  p. SELinux 管理"
-        echo "  r. 全部重装（先清理再执行全流程）"
-        echo "  0. 全流程一键安装（含内核升级与系统优化）"
+        echo "  0. 一键安装（全流程，含内核升级与系统优化）"
+        echo "  1. 系统准备"
+        echo "  2. 域名与证书"
+        echo "  3. 协议服务"
+        echo "  4. 升级组件"
+        echo "  5. 客户端订阅"
+        echo "  6. 安全加固"
+        echo "  7. 状态与诊断"
+        echo "  8. 维护"
         echo "  q. 退出"
         echo ""
         echo -e "  再次运行: ${CYAN}bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
+        local choice
         read -rp "  请选择: " choice
         echo ""
 
         case "$choice" in
-            1) run_menu_action "内核升级"          do_upgrade_kernel ;;
-            2) run_menu_action "系统优化"          do_optimize_system ;;
-            3) run_menu_action "安装 Unbound"      do_inst_unbound ;;
-            4) run_menu_action "安装 Nginx"        do_inst_nginx ;;
-            5) run_menu_action "申请证书"          do_inst_cert ;;
-            6) run_menu_action "安装 Xray"         do_inst_xray ;;
-            7) run_menu_action "安装 Sing-Box"     do_inst_singbox ;;
-            8) run_menu_action "安装 Hysteria2"    do_inst_hysteria2 ;;
-            9) run_menu_action "安装 NaiveProxy"   do_inst_naive ;;
-          y|Y) run_menu_action "安装 mosdns-x"      do_inst_mosdns ;;
-           10) run_menu_action "配置 Nginx"        do_conf_nginx ;;
-           11) run_menu_action "配置 Xray"         do_conf_xray ;;
-           12) run_menu_action "配置 Sing-Box"     do_conf_singbox ;;
-           13) run_menu_action "配置 Hysteria2"    do_conf_hysteria2 ;;
-           14) run_menu_action "配置 NaiveProxy"   do_conf_naive ;;
-          n|N) run_menu_action "重新配置 Nginx"      do_reconf_nginx ;;
-          x|X) run_menu_action "重新配置 Xray"       do_reconf_xray ;;
-          g|G) run_menu_action "重新配置 Sing-Box"   do_reconf_singbox ;;
-          h|H) run_menu_action "重新配置 Hysteria2"  do_reconf_hysteria2 ;;
-          o|O) run_menu_action "设置 Hysteria2 资源限制" do_set_hysteria2_limits ;;
-          i|I) run_menu_action "重新配置 NaiveProxy" do_reconf_naive ;;
-            a|A) run_menu_action "生成客户端链接"   do_client ;;
-            k|K) run_menu_action "重置所有节点凭据并生成新订阅" do_reset_client_credentials ;;
-            b|B)
-                run_menu_action "查看状态" show_status
-                read -rp "按回车返回主菜单..." _
-                ;;
-            l|L)
-                run_menu_action "域名分配与证书到期" show_domain_allocation
-                read -rp "按回车返回主菜单..." _
-                ;;
-            c|C) run_menu_action "配置健康检查"   do_preflight_report ;;
-            d|D) run_menu_action "SSH 登录安全检查/加固" do_security_ssh ;;
-            m|M) run_menu_action "SSH 公钥管理" do_security_keys ;;
-            f|F) run_menu_action "nftables 防火墙安装/配置" do_firewall_nftables ;;
-            e|E) run_menu_action "CrowdSec 安装/配置" do_crowdsec_install_config ;;
-            j|J) run_menu_action "CrowdSec 更新" do_crowdsec_update ;;
-            s|S) run_menu_action "同步模块"        do_sync_modules ;;
-            v|V) run_menu_action "升级组件"        do_upgrade_menu ;;
-            w|W) run_menu_action "配置 WARP"       do_warp ;;
-            u|U) run_menu_action "卸载/清理"       do_uninstall_menu ;;
-            t|T) run_menu_action "系统清理"         do_cleanup ;;
-            p|P) run_menu_action "SELinux 管理"    do_selinux_mgmt ;;
-            r|R) run_menu_action "全部重装"        do_reinstall_all ;;
-            0) run_menu_action "一键安装"          run_full_install_flow ;;
+            0) run_menu_action "一键安装" do_full_install ;;
+            1) menu_system ;;
+            2) menu_domain ;;
+            3) menu_protocol ;;
+            4) run_menu_action "升级组件" do_upgrade_menu ;;
+            5) menu_client ;;
+            6) menu_security ;;
+            7) menu_status ;;
+            8) menu_maintenance ;;
             q|Q) exit 0 ;;
-            *)
-                log_error "无效选择"
-                sleep 1
-                ;;
+            *) _menu_invalid ;;
         esac
     done
 }
