@@ -363,7 +363,7 @@ _security_verify_effective_config() {
     _security_require_effective_value "$effective" "maxauthtries" "3" || return 1
     _security_require_effective_value "$effective" "logingracetime" "30" || return 1
     _security_require_effective_value "$effective" "maxsessions" "3" || return 1
-    _security_require_effective_value "$effective" "maxstartups" "3:30:10" || return 1
+    _security_require_effective_value "$effective" "maxstartups" "10:30:60" || return 1
     _security_require_effective_value "$effective" "strictmodes" "yes" || return 1
     [[ "$crypto_mode" == "modern" ]] || return 0
     _security_require_effective_value "$effective" "kexalgorithms" "$expected_kex" || return 1
@@ -409,8 +409,17 @@ _security_key_valid() {
     local key type keydata
     key=$(printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     [[ -z "$key" ]] && return 1
-    type=$(awk '{print $1}' <<< "$key")
-    keydata=$(awk '{print $2}' <<< "$key")
+    # 支持选项前缀: from="1.2.3.4" ssh-ed25519 AAAA...
+    type=""; keydata=""
+    local -a _fields; read -ra _fields <<< "$key"
+    local _i
+    for ((_i=0; _i<${#_fields[@]}; _i++)); do
+        case "${_fields[$_i]}" in
+            ssh-ed25519|sk-ssh-ed25519@openssh.com|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa|ssh-dss|sk-*@openssh.com)
+                type="${_fields[$_i]}"; keydata="${_fields[$((_i+1))]:-}"; break ;;
+        esac
+    done
+    [[ -z "$type" ]] && return 1
     [[ ${#keydata} -lt 40 ]] && return 1
     case "$type" in
         ssh-ed25519|sk-ssh-ed25519@openssh.com) ;;
@@ -741,6 +750,11 @@ run_security_ssh() {
     grep -qx "sntrup761x25519-sha512@openssh.com" <<<"$_supported" && _kex="sntrup761x25519-sha512@openssh.com,${_kex}"
     grep -qx "mlkem768x25519-sha256" <<<"$_supported" && _kex="mlkem768x25519-sha256,${_kex}"
 
+    if [[ -z "$(ip -4 addr show scope global 2>/dev/null)" ]]; then
+        log_error "本机没有全局 IPv4 地址，AddressFamily inet 会导致无法连接，拒绝继续"
+        return 1
+    fi
+
     local dropin_dir="/etc/ssh/sshd_config.d"
     local dropin="${dropin_dir}/10-xray-deploy-security.conf"
     SECURITY_MODIFIED_DROPINS=()
@@ -799,7 +813,7 @@ run_security_ssh() {
         echo "MaxAuthTries 3"
         echo "LoginGraceTime 30"
         echo "MaxSessions 3"
-        echo "MaxStartups 3:30:10"
+        echo "MaxStartups 10:30:60"
         echo "PermitTunnel ${permit_tunnel}"
         echo "AllowStreamLocalForwarding no"
         echo "Compression no"
@@ -863,23 +877,20 @@ run_security_ssh() {
             log_error "防火墙刷新失败，回滚 SSH 配置（未重启 ssh）"
             save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"
             _security_rollback_all "$dropin" "$service"
+            load_module firewall 2>/dev/null && firewall_refresh_from_state || true
             return 1
         fi
     fi
 
     if ! _security_restart_ssh "$service"; then
         log_error "SSH 重启失败"
-        _security_restore_security_dropin "$dropin"
-        _security_restore_modified_dropins
-        _security_restore_crypto_policy
-        _security_restart_ssh "$service" 2>/dev/null || true
+        _security_rollback_all "$dropin" "$service"
+        [[ "$_fw_changed" == "1" ]] && { save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"; load_module firewall 2>/dev/null && firewall_refresh_from_state || true; }
         return 1
     fi
     if ! _security_ports_listening "$ssh_ports"; then
-        _security_restore_security_dropin "$dropin"
-        _security_restore_modified_dropins
-        _security_restore_crypto_policy
-        _security_restart_ssh "$service" 2>/dev/null || true
+        _security_rollback_all "$dropin" "$service"
+        [[ "$_fw_changed" == "1" ]] && { save_state "FIREWALL_SSH_PORTS" "$_fw_old_ports"; load_module firewall 2>/dev/null && firewall_refresh_from_state || true; }
         return 1
     fi
 
