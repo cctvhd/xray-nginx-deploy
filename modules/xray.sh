@@ -1445,7 +1445,7 @@ generate_xray_config() {
     # fakeethz.ch / ethz.ch.evil.com；必须加 full: 做精确匹配。
     # 注意：realitySettings.serverNames 那边不走这份变量，仍用裸域名（它本身就是精确匹配）。
     local sn_json
-    sn_json=$(_xray_route_domains "full" "${REALITY_SERVER_NAMES[@]}")
+    sn_json=$(_xray_route_domains "full" "${REALITY_SERVER_NAMES[0]}")
 
     # XHTTP_REALITY_SNI / XHTTP_REALITY_DOMAIN 由 collect_reality_params() 交互式设置并已赋值
     # 此处只做持久化；两者互斥：设了 DOMAIN 则 SNI 不生效
@@ -1511,7 +1511,7 @@ generate_xray_config() {
         # 否则 8320 会把本不该归它的 SNI（如 business.ca.gov）也当 Reality 客户端处理。
         # serverNames 只保留 dest 本站：池中其他站客户端不用，只扩大探测面
         # （用其他站 SNI 探测会拿到 dest 站响应，对不上即特征）。池保留作 xhttp 候选。
-        local _direct_sn="\"${_rdest_host}\""
+        local _direct_sn="\"${REALITY_SERVER_NAMES[0]}\""
         _reality_direct_sn="$_direct_sn"
         _dokodemo_reality_routing='            {
                 "type":        "field",
