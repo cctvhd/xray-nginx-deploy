@@ -747,12 +747,14 @@ run_client() {
     gen_anytls_url
     gen_hysteria2_url
     gen_naive_url
-    write_subscription_file
-    local _sub_rc=$?
+    # || 捕获返回值：非菜单路径（如级联重建）set -e 生效时，
+    # 裸调用返回 2（无 CDN 域）会在下一行前直接退出。
+    local _sub_rc=0
+    write_subscription_file || _sub_rc=$?
     show_client_links
+    log_info "========== 客户端链接生成完成 =========="
     # rc=2 表示无 CDN 域、订阅不适用，不算失败；rc=1 必须传播，
     # 否则凭据重置会误清 CREDENTIAL_RESET_INCOMPLETE 标记。
     [[ $_sub_rc -eq 1 ]] && return 1
     return 0
-    log_info "========== 客户端链接生成完成 =========="
 }

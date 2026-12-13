@@ -2132,7 +2132,7 @@ run_menu_action() {
     # 只写文件，父进程内存变量可能是上一个动作之前的旧值。
     # 父进程先跑一次 load_domain_state：不一致告警靠 _DOMAIN_STATE_WARNED
     # 进程级去重，子 shell 继承该标记后不会每个动作重复告警。
-    load_domain_state
+    load_domain_state || true
     ( _load_state_vars; load_domain_state; "$@" ) || {
         log_warn "${name} 执行失败或中断"
         sleep 1
