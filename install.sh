@@ -1618,6 +1618,54 @@ _sync_cert_state() {
     [[ -n "$anytls"  ]] && ANYTLS_DOMAIN="$anytls"
 }
 
+# 把 state 文件里的标量键加载成内存变量（init_state 启动时与每个菜单动作的
+# 子 shell 开头各跑一次；save_state 只写文件不改变量，靠这里防内存过期）。
+_load_state_vars() {
+    OS_ID=$(get_state "OS_ID")
+    OS_NAME=$(get_state "OS_NAME")
+    PKG_MANAGER=$(get_state "PKG_MANAGER")
+    # shellcheck disable=SC2034
+    KERNEL_UPGRADED=$(get_state "KERNEL_UPGRADED")
+    HW_CPU_CORES=$(get_state "HW_CPU_CORES")
+    HW_MEM_GB=$(get_state "HW_MEM_GB")
+    HW_BANDWIDTH=$(get_state "HW_BANDWIDTH")
+    HW_DUAL_STACK=$(get_state "HW_DUAL_STACK")
+    HW_DISK_TYPE=$(get_state "HW_DISK_TYPE")
+    HW_REGION=$(get_state "HW_REGION")
+    UNBOUND_SERVICE_NAME=$(get_state "UNBOUND_SERVICE_NAME")
+    XHTTP_DOMAIN=$(get_state "XHTTP_DOMAIN")
+    GRPC_DOMAIN=$(get_state "GRPC_DOMAIN")
+    REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
+    ANYTLS_DOMAIN=$(get_state "ANYTLS_DOMAIN")
+    HYSTERIA2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
+    NAIVE_DOMAIN=$(get_state "NAIVE_DOMAIN")
+    XHTTP_PATH=$(get_state "XHTTP_PATH")
+    GRPC_SERVICE_NAME=$(get_state "GRPC_SERVICE_NAME")
+    XRAY_UUID=$(get_state "XRAY_UUID")
+    XRAY_PUBLIC_KEY=$(get_state "XRAY_PUBLIC_KEY")
+    SINGBOX_PASSWORD=$(get_state "SINGBOX_PASSWORD")
+    XRAY_PADDING=$(get_state "XRAY_PADDING")
+    XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI")
+    XHTTP_REALITY_DOMAIN=$(get_state "XHTTP_REALITY_DOMAIN")
+
+    # ── BUG FIX：恢复 REALITY_SERVER_NAMES 数组 ──────────────
+    # 原代码只保存了 REALITY_SNI（第一个元素），导致 do_conf_nginx
+    # 调用 generate_sni_map 时数组为空，stream map 缺失公共域名路由。
+    local _reality_sn_str
+    _reality_sn_str=$(get_state "REALITY_SERVER_NAMES")
+    REALITY_SERVER_NAMES=()
+    if [[ -n "$_reality_sn_str" ]]; then
+        read -ra REALITY_SERVER_NAMES <<< "$_reality_sn_str"
+    fi
+
+    WGCF_PRIVATE_KEY=$(get_state "WGCF_PRIVATE_KEY")
+    WGCF_PEER_PUBKEY=$(get_state "WGCF_PEER_PUBKEY")
+    WGCF_ADDRESS=$(get_state "WGCF_ADDRESS")
+    WGCF_ENDPOINT=$(get_state "WGCF_ENDPOINT")
+    WGCF_ENDPOINT_HOST=$(get_state "WGCF_ENDPOINT_HOST")
+    WGCF_ENDPOINT_PORT=$(get_state "WGCF_ENDPOINT_PORT")
+}
+
 init_state() {
     mkdir -p "$STATE_DIR"
     chmod 700 "$STATE_DIR"
@@ -1699,49 +1747,7 @@ ENV
         log_info "状态文件已创建: $STATE_FILE"
     fi
 
-    OS_ID=$(get_state "OS_ID")
-    OS_NAME=$(get_state "OS_NAME")
-    PKG_MANAGER=$(get_state "PKG_MANAGER")
-    # shellcheck disable=SC2034
-    KERNEL_UPGRADED=$(get_state "KERNEL_UPGRADED")
-    HW_CPU_CORES=$(get_state "HW_CPU_CORES")
-    HW_MEM_GB=$(get_state "HW_MEM_GB")
-    HW_BANDWIDTH=$(get_state "HW_BANDWIDTH")
-    HW_DUAL_STACK=$(get_state "HW_DUAL_STACK")
-    HW_DISK_TYPE=$(get_state "HW_DISK_TYPE")
-    HW_REGION=$(get_state "HW_REGION")
-    UNBOUND_SERVICE_NAME=$(get_state "UNBOUND_SERVICE_NAME")
-    XHTTP_DOMAIN=$(get_state "XHTTP_DOMAIN")
-    GRPC_DOMAIN=$(get_state "GRPC_DOMAIN")
-    REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
-    ANYTLS_DOMAIN=$(get_state "ANYTLS_DOMAIN")
-    HYSTERIA2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
-    NAIVE_DOMAIN=$(get_state "NAIVE_DOMAIN")
-    XHTTP_PATH=$(get_state "XHTTP_PATH")
-    GRPC_SERVICE_NAME=$(get_state "GRPC_SERVICE_NAME")
-    XRAY_UUID=$(get_state "XRAY_UUID")
-    XRAY_PUBLIC_KEY=$(get_state "XRAY_PUBLIC_KEY")
-    SINGBOX_PASSWORD=$(get_state "SINGBOX_PASSWORD")
-    XRAY_PADDING=$(get_state "XRAY_PADDING")
-    XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI")
-    XHTTP_REALITY_DOMAIN=$(get_state "XHTTP_REALITY_DOMAIN")
-
-    # ── BUG FIX：恢复 REALITY_SERVER_NAMES 数组 ──────────────
-    # 原代码只保存了 REALITY_SNI（第一个元素），导致 do_conf_nginx
-    # 调用 generate_sni_map 时数组为空，stream map 缺失公共域名路由。
-    local _reality_sn_str
-    _reality_sn_str=$(get_state "REALITY_SERVER_NAMES")
-    REALITY_SERVER_NAMES=()
-    if [[ -n "$_reality_sn_str" ]]; then
-        read -ra REALITY_SERVER_NAMES <<< "$_reality_sn_str"
-    fi
-
-    WGCF_PRIVATE_KEY=$(get_state "WGCF_PRIVATE_KEY")
-    WGCF_PEER_PUBKEY=$(get_state "WGCF_PEER_PUBKEY")
-    WGCF_ADDRESS=$(get_state "WGCF_ADDRESS")
-    WGCF_ENDPOINT=$(get_state "WGCF_ENDPOINT")
-    WGCF_ENDPOINT_HOST=$(get_state "WGCF_ENDPOINT_HOST")
-    WGCF_ENDPOINT_PORT=$(get_state "WGCF_ENDPOINT_PORT")
+    _load_state_vars
 
     _sync_inst_state
 
@@ -1885,6 +1891,10 @@ show_status() {
 
     echo ""
     echo -e "${BLUE}================ 当前状态 ================${NC}"
+    if [[ "$(get_state "CREDENTIAL_RESET_INCOMPLETE" "0")" == "1" ]]; then
+        echo -e "  ${RED}⚠ 凭据重置未完成：请先重新执行「客户端订阅 → 重置全部凭据」${NC}"
+        echo ""
+    fi
     echo "  [安装]"
     printf "    %-20s %s\n" "Kernel"   "${s_kernel}"
     printf "    %-20s %s\n" "System"   "${s_system}"
@@ -1932,7 +1942,7 @@ show_status() {
     fi
 
     echo ""
-    echo "  [模块缓存]  ${cached_count}/${total_modules} 个已缓存到本地（选 s 可同步更新）"
+    echo "  [模块缓存]  ${cached_count}/${total_modules} 个已缓存到本地（「维护 → 同步模块」可同步更新）"
 
     echo -e "${BLUE}==========================================${NC}"
     echo ""
@@ -2117,7 +2127,10 @@ done_return() {
 run_menu_action() {
     local name="$1"
     shift
-    "$@" || {
+    # 子 shell 隔离：模块内 exit 1 只结束本动作、菜单存活（失败传播不靠
+    # 调用方逐处 || return）。子 shell 开头重载 state 变量，因为 save_state
+    # 只写文件，父进程内存变量可能是上一个动作之前的旧值。
+    ( _load_state_vars; load_domain_state; "$@" ) || {
         log_warn "${name} 执行失败或中断"
         sleep 1
     }
@@ -2883,6 +2896,17 @@ _restore_xray_after_nginx_sync_failure() {
     systemctl restart xray.service 2>/dev/null || true
 }
 
+# 凭据重置中途失败：标记 state 并醒目警告。子 shell 隔离后菜单不再退出，
+# 靠标记在状态栏持续提示，直到一次完整重置成功才清除。
+_credential_reset_incomplete_warn() {
+    save_state "CREDENTIAL_RESET_INCOMPLETE" "1" || true
+    log_error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    log_error "凭据已部分轮换，重置未完成！"
+    log_error "请先重新执行「客户端订阅 → 重置全部凭据」，成功后再生成订阅；"
+    log_error "在此之前不要分发新链接，旧订阅与服务端可能不一致。"
+    log_error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+}
+
 _rotate_xray_credentials() {
     local config="/usr/local/etc/xray/config.json"
     _is_conf_step_enabled "CONF_XRAY" || return 0
@@ -2976,13 +3000,13 @@ PY
     then
         rm -f "$tmp"
         log_error "Xray 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
 
     if ! xray run -test -config "$tmp"; then
         rm -f "$tmp"
         log_error "Xray 配置验证失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
@@ -2996,7 +3020,7 @@ PY
     RESET_OLD_REALITY_SHORT_ID=$(get_state "REALITY_SHORT_ID" "")
     RESET_OLD_XHTTP_PATH=$(get_state "XHTTP_PATH" "")
     RESET_XRAY_BACKUP="$backup"
-    _restart_rotated_service "xray.service" "$backup" "$config" "1" || exit 1
+    _restart_rotated_service "xray.service" "$backup" "$config" "1" || { _credential_reset_incomplete_warn; exit 1; }
     # 关键：必须同步回 shell 内存变量，不能只 save_state 写文件。
     # 后续同一次运行里的 _sync_nginx_after_credential_reset → generate_servers_conf
     # 直接内插 ${XHTTP_PATH}（nginx.sh 不重读 state）；若内存变量仍是旧值，
@@ -3062,18 +3086,18 @@ PY
     then
         rm -f "$tmp"
         log_error "Sing-Box 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
 
     if command -v sing-box &>/dev/null && ! sing-box check -c "$tmp"; then
         rm -f "$tmp"
         log_error "Sing-Box 配置验证失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
 
-    _restart_rotated_service "sing-box.service" "$backup" "$config" || exit 1
+    _restart_rotated_service "sing-box.service" "$backup" "$config" || { _credential_reset_incomplete_warn; exit 1; }
     save_state "SINGBOX_PASSWORD" "${new_password}"
     log_info "Sing-Box AnyTLS 密码已轮换"
 }
@@ -3108,12 +3132,12 @@ PY
     then
         rm -f "$tmp"
         log_error "Hysteria2 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
 
-    _restart_rotated_service "hysteria-server.service" "$backup" "$config" || exit 1
+    _restart_rotated_service "hysteria-server.service" "$backup" "$config" || { _credential_reset_incomplete_warn; exit 1; }
     save_state "HYSTERIA2_PASSWORD" "${new_password}"
     # 上面的正则替换了 config.yaml 里全部 password: 行（认证 + obfs），
     # 所以混淆密码也被轮换成新密码，state 必须跟上，否则订阅仍用旧混淆密码。
@@ -3165,18 +3189,18 @@ PY
     then
         rm -f "$tmp"
         log_error "NaiveProxy 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
 
     if command -v caddy-naive &>/dev/null && ! caddy-naive validate --config "$tmp" >/dev/null 2>&1; then
         rm -f "$tmp"
         log_error "NaiveProxy 配置验证失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
 
-    _restart_rotated_service "caddy-naive.service" "$backup" "$config" || exit 1
+    _restart_rotated_service "caddy-naive.service" "$backup" "$config" || { _credential_reset_incomplete_warn; exit 1; }
     save_state "NAIVE_USER" "${new_user}"
     save_state "NAIVE_PASS" "${new_password}"
     save_state "NAIVE_PROBE_LINK" "${new_probe}"
@@ -3188,10 +3212,11 @@ do_reset_client_credentials() {
     read -rp "确认继续？[y/N]: " c
     [[ "${c,,}" != "y" ]] && return
 
+    save_state "CREDENTIAL_RESET_INCOMPLETE" "1"
     _rotate_xray_credentials
     _sync_nginx_after_credential_reset || {
         _restore_xray_after_nginx_sync_failure
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     }
     rm -f "${RESET_XRAY_BACKUP:-}"
     RESET_XRAY_BACKUP=""
@@ -3201,6 +3226,7 @@ do_reset_client_credentials() {
     _new_subscription_path
 
     do_client
+    save_state "CREDENTIAL_RESET_INCOMPLETE" "0"
 }
 
 do_warp() {
@@ -4204,12 +4230,16 @@ do_upgrade_menu() {
 
 # 单组件卸载：二次确认后复用 uninstall 模块的 cleanup_*（协议组件菜单与
 # 维护→卸载子菜单共用同一入口，避免两处行为漂移）。
+_cleanup_component_run() {
+    load_module uninstall
+    "$1"
+}
+
 do_cleanup_component() {
     local label="$1" func="$2" c
     read -rp "确认卸载/清理 ${label}？将删除其配置，确认继续吗？[y/N]: " c
     [[ "${c,,}" != "y" ]] && return 0
-    load_module uninstall
-    run_menu_action "卸载 ${label}" "$func"
+    run_menu_action "卸载 ${label}" _cleanup_component_run "$func"
     done_return
 }
 
