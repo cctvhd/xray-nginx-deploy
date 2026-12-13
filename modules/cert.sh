@@ -1695,10 +1695,10 @@ load_cert_request_status() {
 
 # ── 汇总展示证书请求结果 ─────────────────────────────────────
 show_cert_request_summary() {
-    CERT_SUCCESS_ROOTS=("${CERT_SUCCESS_ROOTS[@]:-}")
-    CERT_RENEWED_ROOTS=("${CERT_RENEWED_ROOTS[@]:-}")
-    CERT_EXISTING_ROOTS=("${CERT_EXISTING_ROOTS[@]:-}")
-    CERT_FAILED_ROOTS=("${CERT_FAILED_ROOTS[@]:-}")
+    local _v
+    for _v in CERT_SUCCESS_ROOTS CERT_RENEWED_ROOTS CERT_EXISTING_ROOTS CERT_FAILED_ROOTS; do
+        declare -p "$_v" >/dev/null 2>&1 || declare -g -a "$_v=()"
+    done
     echo ""
     log_info "证书处理结果："
 
