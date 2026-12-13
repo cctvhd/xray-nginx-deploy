@@ -1913,7 +1913,7 @@ show_status() {
         if [[ "$(get_state "CREDENTIAL_RESET_INCOMPLETE" "0")" == "1" ]]; then
             echo -e "  ${RED}⚠ 凭据重置未完成：请先重新执行「客户端订阅 → 重置全部凭据」${NC}"
         fi
-        echo -e "  ${GRAY}组件 ${_inst_ok}/10 OK · 配置 ${_conf_ok}/6 OK · 模块缓存 ${cached_count}/${total_modules} · REGION ${HW_REGION:-eu}${NC}${RED}${_bad}${NC}"
+        echo -e "  ${WHITE}组件 ${_inst_ok}/10 OK · 配置 ${_conf_ok}/6 OK · 模块缓存 ${cached_count}/${total_modules} · REGION ${HW_REGION:-eu}${NC}${RED}${_bad}${NC}"
         return 0
     fi
 
@@ -4969,7 +4969,7 @@ _menu_print_expanded() {
         local title_var="MENU_CAT_${cat}_TITLE" items_var="MENU_ITEMS_${cat}"
         local -n _items="$items_var"
         if [[ "$cat" == "3" ]]; then
-            echo -e "  ${YELLOW}3  ${!title_var}${NC} ${GRAY}（选组件后再选 安装/配置/重新配置/卸载）${NC}"
+            echo -e "  ${YELLOW}3  ${!title_var}${NC} ${WHITE}（选组件后再选 安装/配置/重新配置/卸载）${NC}"
         else
             echo -e "  ${YELLOW}${cat}  ${!title_var}${NC}"
         fi
@@ -5022,7 +5022,7 @@ main_menu_loop() {
         echo -e "  ${YELLOW}0  一键安装（全流程）${NC}"
         _menu_print_expanded
         echo -e "  ${WHITE}q  退出${NC}"
-        echo -e "  ${GRAY}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
+        echo -e "  ${WHITE}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
         local choice
         read -rp "  请选择（输入 1 进分类，输入 5.1 直达）: " choice
