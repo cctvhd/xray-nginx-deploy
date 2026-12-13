@@ -410,11 +410,20 @@ _reality_region_stations() {
                 'www.lapl.org|洛杉矶公共图书馆官网|www.lapl.org openclaw.ai www.siliconvalley.com www.oxy.edu'
             ;;
         eu)
+            # 借用站硬条件：TLS1.3 + X25519 + HTTP/2（ALPN h2），2026-12-13 cctv 实测；
+            # 不支持 h2 的站与 CDN 后面的站不收。
             printf '%s\n' \
                 'ethz.ch|瑞士联邦理工学院|ethz.ch m.ethz.ch debian.ethz.ch cuni.cz mff.cuni.cz' \
                 'www.ecb.europa.eu|欧洲中央银行|www.ecb.europa.eu api.ecb.europa.eu sentinels.copernicus.eu ethz.ch' \
-                'opendata.cern.ch|欧洲核子研究中心|opendata.cern.ch ethz.ch m.ethz.ch www.nic.funet.fi' \
-                'sentinels.copernicus.eu|哥白尼计划|sentinels.copernicus.eu www.ecb.europa.eu api.ecb.europa.eu opendata.cern.ch ethz.ch'
+                'sentinels.copernicus.eu|哥白尼计划|sentinels.copernicus.eu www.ecb.europa.eu api.ecb.europa.eu ethz.ch' \
+                'www.aalto.fi|芬兰阿尔托大学|www.aalto.fi aalto.fi www.ku.dk www.cam.ac.uk' \
+                'www.cam.ac.uk|剑桥大学|www.cam.ac.uk cam.ac.uk www.aalto.fi www.ku.dk' \
+                'www.ku.dk|哥本哈根大学|www.ku.dk ku.dk www.aalto.fi www.cam.ac.uk' \
+                'www.univie.ac.at|维也纳大学|www.univie.ac.at univie.ac.at ethz.ch www.psi.ch' \
+                'www.fraunhofer.de|弗劳恩霍夫研究所|www.fraunhofer.de fraunhofer.de www.cnrs.fr www.esa.int' \
+                'www.esa.int|欧洲空间局|www.esa.int www.fraunhofer.de www.cnrs.fr' \
+                'www.psi.ch|保罗谢尔研究所|www.psi.ch ethz.ch www.univie.ac.at' \
+                'www.cnrs.fr|法国国家科研中心|www.cnrs.fr www.insb.cnrs.fr www.insu.cnrs.fr www.fraunhofer.de'
             ;;
         as)
             printf '%s\n' \
