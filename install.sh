@@ -4872,13 +4872,13 @@ _menu_print_row() {
         pad=$((width - w)); (( pad < 2 )) && pad=2
         if (( col == cols - 1 )); then
             line+="    ${WHITE}${label}${NC}"
-            echo -e "$line"; echo ""; line=""; col=0
+            echo -e "$line"; echo ""; echo ""; line=""; col=0
         else
             line+="    ${WHITE}${label}${NC}$(printf '%*s' "$pad" '')"
             col=$((col+1))
         fi
     done
-    if [[ -n "$line" ]]; then echo -e "$line"; echo ""; fi
+    if [[ -n "$line" ]]; then echo -e "$line"; echo ""; echo ""; fi
     return 0
 }
 
