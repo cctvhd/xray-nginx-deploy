@@ -4975,7 +4975,7 @@ _menu_print_expanded() {
         line=""; col=0
         for i in "${!_items[@]}"; do
             entry="${_items[$i]}"; name="${entry%%|*}"
-            label="${name}"  # 子项不显示 N.M 编号（分类已明确）；输入仍支持 N.M 直达
+            label="$((i+1)) ${name}"  # 子项显示本分类内编号；输入仍支持 N.M 直达
             if (( col == 2 )); then
                 line+="    ${WHITE}${label}${NC}"
                 echo -e "$line"; line=""; col=0
