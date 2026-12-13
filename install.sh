@@ -4855,6 +4855,26 @@ _menu_run_item() {
     return 0
 }
 
+# 子菜单选项一行 3 个（与主菜单展开一致），参数为已带编号的标签
+_menu_print_row() {
+    local -a labels=("$@")
+    local i label w pad line="" col=0
+    for i in "${!labels[@]}"; do
+        label="${labels[$i]}"
+        w=$(_menu_disp_width "$label")
+        pad=$((26 - w)); (( pad < 2 )) && pad=2
+        if (( col == 2 )); then
+            line+="    ${WHITE}${label}${NC}"
+            echo -e "$line"; line=""; col=0
+        else
+            line+="    ${WHITE}${label}${NC}$(printf '%*s' "$pad" '')"
+            col=$((col+1))
+        fi
+    done
+    if [[ -n "$line" ]]; then echo -e "$line"; fi
+    return 0
+}
+
 # 通用分类子菜单
 menu_category() {
     local cat="$1"
@@ -4863,11 +4883,13 @@ menu_category() {
     while true; do
         _menu_header "${!title_var}"
         local i entry name
+        local -a _labels=()
         for i in "${!_items[@]}"; do
             entry="${_items[$i]}"; name="${entry%%|*}"
-            echo -e "  ${WHITE}$((i+1)). ${name}${NC}"
+            _labels+=("$((i+1)). ${name}")
         done
-        echo -e "  ${WHITE}q. 返回主菜单${NC}"
+        _labels+=("q. 返回主菜单")
+        _menu_print_row "${_labels[@]}"
         echo ""
         local choice
         read -rp "  请选择: " choice
@@ -4897,21 +4919,19 @@ menu_component() {
     local extra_label="${6:-}" extra_func="${7:-}"
     while true; do
         _menu_header "协议服务 → ${title}"
+        local -a _labels=()
         if [[ -z "$conf" ]]; then
-            echo -e "  ${WHITE}1. 安装 ${title}（已含配置）${NC}"
-            echo -e "  ${WHITE}2. 卸载 ${title}${NC}"
+            _labels=("1. 安装 ${title}（已含配置）" "2. 卸载 ${title}")
         else
-            echo -e "  ${WHITE}1. 安装 ${title}${NC}"
-            echo -e "  ${WHITE}2. 配置 ${title}${NC}"
-            echo -e "  ${WHITE}3. 重新配置 ${title}（先清理再生成）${NC}"
+            _labels=("1. 安装 ${title}" "2. 配置 ${title}" "3. 重新配置 ${title}（先清理再生成）")
             if [[ -n "$extra_func" ]]; then
-                echo -e "  ${WHITE}4. ${extra_label}${NC}"
-                echo -e "  ${WHITE}5. 卸载 ${title}${NC}"
+                _labels+=("4. ${extra_label}" "5. 卸载 ${title}")
             else
-                echo -e "  ${WHITE}4. 卸载 ${title}${NC}"
+                _labels+=("4. 卸载 ${title}")
             fi
         fi
-        echo -e "  ${WHITE}q. 返回协议服务${NC}"
+        _labels+=("q. 返回协议服务")
+        _menu_print_row "${_labels[@]}"
         echo ""
         local choice
         read -rp "  请选择: " choice
