@@ -1695,6 +1695,10 @@ load_cert_request_status() {
 
 # ── 汇总展示证书请求结果 ─────────────────────────────────────
 show_cert_request_summary() {
+    CERT_SUCCESS_ROOTS=("${CERT_SUCCESS_ROOTS[@]:-}")
+    CERT_RENEWED_ROOTS=("${CERT_RENEWED_ROOTS[@]:-}")
+    CERT_EXISTING_ROOTS=("${CERT_EXISTING_ROOTS[@]:-}")
+    CERT_FAILED_ROOTS=("${CERT_FAILED_ROOTS[@]:-}")
     echo ""
     log_info "证书处理结果："
 
@@ -1795,6 +1799,7 @@ request_certificates() {
     log_step "开始申请 SSL 证书..."
 
     CERT_SUCCESS_ROOTS=()
+    CERT_RENEWED_ROOTS=()
     CERT_EXISTING_ROOTS=()
     CERT_FAILED_ROOTS=()
     FAILED_CF_ACCOUNTS=()
@@ -3820,6 +3825,8 @@ EOF
     if check_existing_certs; then
         log_info "所有域名证书已存在，跳过申请"
         CERT_SUCCESS_ROOTS=()
+        CERT_RENEWED_ROOTS=()
+        CERT_EXISTING_ROOTS=()
         CERT_FAILED_ROOTS=()
         FAILED_CF_ACCOUNTS=()
         save_cert_request_status
