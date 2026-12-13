@@ -999,14 +999,12 @@ generate_sni_map() {
     #         否则 seen_sni 去重会把 8325 的 xhttp-reality 路由吞掉（节点不可达）。
     if _reality_slot_borrows_public xray-reality && [[ -n "${REALITY_SERVER_NAMES:-}" ]]; then
         [[ $had_output -eq 0 ]] && echo "        # -- Reality serverNames 全部路由到 8320 ---------------"
-        for sn in "${REALITY_SERVER_NAMES[@]}"; do
-            [[ -n "$sn" ]] || continue
-            # 保留给 xhttp-reality 的 SNI 不能被 8320 抢占
-            [[ "$sn" == "${XHTTP_REALITY_SNI:-}" || "$sn" == "${XHTTP_REALITY_DOMAIN:-}" ]] && continue
-            [[ -n "${seen_sni[$sn]:-}" ]] && continue
+        # 只路由 dest 本站（serverNames[0]，客户端实际发的 SNI），与 xray 生成对齐
+        sn="${REALITY_SERVER_NAMES[0]:-}"
+        if [[ -n "$sn" && "$sn" != "${XHTTP_REALITY_SNI:-}" && "$sn" != "${XHTTP_REALITY_DOMAIN:-}" && -z "${seen_sni[$sn]:-}" ]]; then
             echo "        ${sn}     127.0.0.1:8320;"
             seen_sni["$sn"]=1
-        done
+        fi
         had_output=1
     fi
 

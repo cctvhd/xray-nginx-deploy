@@ -415,12 +415,12 @@ _reality_region_stations() {
             # 借用站硬条件：TLS1.3 + X25519 + HTTP/2（ALPN h2），2026-12-13 cctv 实测；
             # 不支持 h2 的站与 CDN 后面的站不收。
             printf '%s\n' \
-                'ethz.ch|瑞士联邦理工学院|ethz.ch m.ethz.ch debian.ethz.ch cuni.cz mff.cuni.cz' \
+                'ethz.ch|瑞士联邦理工学院|ethz.ch m.ethz.ch debian.ethz.ch' \
                 'www.ecb.europa.eu|欧洲中央银行|www.ecb.europa.eu api.ecb.europa.eu sentinels.copernicus.eu ethz.ch' \
                 'sentinels.copernicus.eu|哥白尼计划|sentinels.copernicus.eu www.ecb.europa.eu api.ecb.europa.eu ethz.ch' \
                 'www.aalto.fi|芬兰阿尔托大学|www.aalto.fi aalto.fi www.ku.dk www.cam.ac.uk' \
                 'www.cam.ac.uk|剑桥大学|www.cam.ac.uk cam.ac.uk www.aalto.fi www.ku.dk' \
-                'www.ku.dk|哥本哈根大学|www.ku.dk ku.dk www.aalto.fi www.cam.ac.uk' \
+                'www.ku.dk|哥本哈根大学|www.ku.dk www.aalto.fi www.cam.ac.uk' \
                 'www.univie.ac.at|维也纳大学|www.univie.ac.at univie.ac.at ethz.ch www.psi.ch' \
                 'www.fraunhofer.de|弗劳恩霍夫研究所|www.fraunhofer.de fraunhofer.de www.cnrs.fr www.esa.int' \
                 'www.esa.int|欧洲空间局|www.esa.int www.fraunhofer.de www.cnrs.fr' \
@@ -1509,13 +1509,10 @@ generate_xray_config() {
         # reality-direct 只接受真正路由到 8320 的 SNI：排除 XHTTP_REALITY_SNI/DOMAIN，
         # 它们由 nginx stream 分流到 8325（vless-xhttp-reality），与 generate_sni_map 对齐。
         # 否则 8320 会把本不该归它的 SNI（如 business.ca.gov）也当 Reality 客户端处理。
-        local _direct_sn=""
-        for _sn in "${REALITY_SERVER_NAMES[@]}"; do
-            [[ -n "$_sn" ]] || continue
-            [[ "$_sn" == "${XHTTP_REALITY_SNI:-}" || "$_sn" == "${XHTTP_REALITY_DOMAIN:-}" ]] && continue
-            _direct_sn+="\"${_sn}\","
-        done
-        _reality_direct_sn="${_direct_sn%,}"
+        # serverNames 只保留 dest 本站：池中其他站客户端不用，只扩大探测面
+        # （用其他站 SNI 探测会拿到 dest 站响应，对不上即特征）。池保留作 xhttp 候选。
+        local _direct_sn="\"${_rdest_host}\""
+        _reality_direct_sn="$_direct_sn"
         _dokodemo_reality_routing='            {
                 "type":        "field",
                 "inboundTag":  ["dokodemo-reality"],
