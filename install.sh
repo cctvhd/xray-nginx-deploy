@@ -2162,8 +2162,8 @@ run_menu_action() {
     # 进程级去重，子 shell 继承该标记后不会每个动作重复告警。
     load_domain_state || true
     ( _load_state_vars; load_domain_state; "$@" ) || {
-        log_warn "${name} 执行失败或中断"
-        sleep 1
+        log_warn "${name} 执行失败或中断（上方为错误输出）"
+        read -rp "按回车返回菜单..." _pause || true
     }
 }
 
