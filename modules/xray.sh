@@ -411,10 +411,9 @@ _reality_region_stations() {
             ;;
         eu)
             printf '%s\n' \
-                'ethz.ch|瑞士联邦理工学院|ethz.ch m.ethz.ch debian.ethz.ch cuni.cz mff.cuni.cz www.mpg.de' \
-                'www.ecb.europa.eu|欧洲中央银行|www.ecb.europa.eu api.ecb.europa.eu sentinels.copernicus.eu ethz.ch www.mpg.de' \
-                'opendata.cern.ch|欧洲核子研究中心|opendata.cern.ch ethz.ch m.ethz.ch www.mpg.de www.nic.funet.fi' \
-                'www.mpg.de|马克斯普朗克学会|www.mpg.de ethz.ch m.ethz.ch debian.ethz.ch cuni.cz mff.cuni.cz' \
+                'ethz.ch|瑞士联邦理工学院|ethz.ch m.ethz.ch debian.ethz.ch cuni.cz mff.cuni.cz' \
+                'www.ecb.europa.eu|欧洲中央银行|www.ecb.europa.eu api.ecb.europa.eu sentinels.copernicus.eu ethz.ch' \
+                'opendata.cern.ch|欧洲核子研究中心|opendata.cern.ch ethz.ch m.ethz.ch www.nic.funet.fi' \
                 'sentinels.copernicus.eu|哥白尼计划|sentinels.copernicus.eu www.ecb.europa.eu api.ecb.europa.eu opendata.cern.ch ethz.ch'
             ;;
         as)
