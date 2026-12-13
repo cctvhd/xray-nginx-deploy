@@ -1007,17 +1007,45 @@ _reality_ask_slot_sni() {
     if (( _borrows )); then _now_desc="借公共大站 SNI ${_pub_now:-（未选）}"
     else _now_desc="自有域自建 ${own}"; fi
 
+    # mode=public 但站点为空（重新配置清空 SNI、保留 mode）= 未选：
+    # 「保持当前」保持的是空值，后面会被非交互兜底静默补默认站。
+    # 交互分支必须在此列出候选让用户挑；非交互路径（reset_public_params）不动。
+    local _unselected=0
+    (( _borrows )) && [[ -z "$_pub_now" ]] && _unselected=1
+
+    # 对方槽占用显示：两槽不能共用同一公共 SNI（nginx 靠 SNI 分流）。
+    # 对方借公共但未选也要显示「未选」——其兜底可能选到本槽想用的站。
+    local _peer_tag _peer_label _peer_key _peer_desc
+    if [[ "$tag" == "xray-reality" ]]; then
+        _peer_tag="xhttp-reality"; _peer_label="vless-xhttp-reality"; _peer_key="XHTTP_REALITY_SNI"
+    else
+        _peer_tag="xray-reality"; _peer_label="vless-reality"; _peer_key="REALITY_SNI"
+    fi
+    if _reality_slot_borrows_public "$_peer_tag"; then
+        local _peer_now; _peer_now=$(get_state "$_peer_key" "")
+        _peer_desc="借公共大站 SNI ${_peer_now:-（未选）}"
+    else
+        _peer_desc="自有域自建（不占用公共站）"
+    fi
+
     echo ""
     local _choice _def=1
     if [[ -n "$own" ]]; then
         (( _borrows )) && _def=2
         log_info "【${label}】域名: ${own}（配置表第 ${row} 行，同时是客户端连接地址）"
         log_info "【${label}】当前 SNI 来源: ${_now_desc}"
-        echo "  请选择该协议的 SNI 来源（域名分配请到主菜单 5→1 改）："
+        log_info "【${_peer_label}】对方槽 SNI 来源: ${_peer_desc}"
+        echo "  请选择该协议的 SNI 来源（域名分配请到主菜单 5→1 改）： "
         echo "  1) 自建 —— SNI / 证书 / dest 都用 ${own}"
         echo "  2) 借公共大站 —— SNI / dest 用公共站，${own} 只作连接地址"
-        echo "  3) 换一个借用的公共大站 SNI"
-        read -rp "  请选择 [默认${_def} = 保持当前]: " _choice
+        (( _unselected )) || echo "  3) 换一个借用的公共大站 SNI"
+        if (( _unselected )); then
+            read -rp "  请选择 [默认2 = 借公共大站，将列出候选]: " _choice
+        elif (( _borrows )); then
+            read -rp "  请选择 [默认${_def} = 保持当前：${_pub_now}]: " _choice
+        else
+            read -rp "  请选择 [默认${_def} = 保持当前]: " _choice
+        fi
         case "${_choice:-$_def}" in
             1)
                 if (( _borrows )); then
@@ -1027,8 +1055,8 @@ _reality_ask_slot_sni() {
                     log_info "${label} 保持自建 ${own}"
                 fi ;;
             2)
-                if (( _borrows )); then
-                    log_info "${label} 保持借公共大站 SNI ${_pub_now:-（未选）}"
+                if (( _borrows )) && (( ! _unselected )); then
+                    log_info "${label} 保持借公共大站 SNI ${_pub_now}"
                 elif _reality_prepare_public_params "$tag"; then
                     printf -v "_REALITY_TARGET_MODE_${tag//-/_}" '%s' public
                     printf -v "$_ready_var" '%s' 1
@@ -1049,11 +1077,27 @@ _reality_ask_slot_sni() {
         esac
     else
         log_info "【${label}】配置表第 ${row} 行未分配域名 —— 连接地址只能用服务器 IP，且只能借公共大站 SNI"
-        echo "  1) 保持 / 选用借公共大站 SNI"
-        echo "  2) 换一个借用的公共大站 SNI"
+        log_info "【${label}】当前 SNI 来源: ${_now_desc}"
+        log_info "【${_peer_label}】对方槽 SNI 来源: ${_peer_desc}"
+        if (( _unselected )); then
+            echo "  1) 借公共大站 SNI（尚未选站，将列出候选）"
+        else
+            echo "  1) 保持借公共大站 SNI ${_pub_now}"
+            echo "  2) 换一个借用的公共大站 SNI"
+        fi
         echo "  3) 自建（当前不可用：表里该槽没有域名）"
         read -rp "  请选择 [默认1]: " _choice
         case "${_choice:-1}" in
+            1)
+                if (( _unselected )); then
+                    if _reality_prepare_public_params "$tag"; then
+                        printf -v "$_ready_var" '%s' 1
+                    else
+                        log_warn "未能选到借用站点，保持未选状态"
+                    fi
+                else
+                    log_info "${label} 保持借公共大站 SNI ${_pub_now}"
+                fi ;;
             2)
                 if _reality_prepare_public_params "$tag" force; then
                     printf -v "$_ready_var" '%s' 1
@@ -1064,7 +1108,7 @@ _reality_ask_slot_sni() {
                 printf -v "_REALITY_TARGET_MODE_${tag//-/_}" '%s' self
                 log_info "${label} 已记录：将以「自有域自建」落地（表里无域名，冲突检测会拦下并说明）" ;;
             *)
-                log_info "${label} 保持借公共大站 SNI" ;;
+                log_info "${label} 保持当前 SNI 来源（${_now_desc}）" ;;
         esac
         # 该槽无自有域 ⇒ 只能借公共（无自建候选）：置位供 collect_reality_params 打指路
         _REALITY_SLOT_GUIDE=1
