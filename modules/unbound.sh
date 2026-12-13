@@ -462,12 +462,14 @@ ${sec_exp_reply}
     # 顺序：validator 在前，iterator 在后；改动后必须 restart，不能 reload
     module-config: "validator iterator"
 
-    # === 加载扩展配置 ===
-    include: "/etc/unbound/conf.d/*.conf"
-
     # === 上游 DNS（DNS-over-TLS）===
     # tls-system-cert 需新版 unbound，老包自动省略（探测见 _unbound_supports）
+    # 必须写在 include 之前：被包含文件可能以其它 section 结尾，
+    # 之后再写 server 选项会落入错误 section 报 syntax error
 ${sec_tls}
+
+    # === 加载扩展配置 ===
+    include: "/etc/unbound/conf.d/*.conf"
 
 # === 远程控制 ===
 remote-control:
