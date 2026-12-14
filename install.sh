@@ -2687,7 +2687,11 @@ do_conf_hysteria2() {
     fi
 
     load_module hysteria2
-    configure_hysteria2
+    if ! configure_hysteria2; then
+        log_error "Hysteria2 配置失败"
+        done_return
+        return
+    fi
 
     save_state "CONF_HYSTERIA2" "1"
 
@@ -4483,9 +4487,12 @@ run_full_install_flow() {
     sync_refresh_nginx_routes "Sing-Box"
 
     load_module hysteria2
-    run_hysteria2
-    save_state "INST_HYSTERIA2" "1"
-    save_state "CONF_HYSTERIA2" "1"
+    if run_hysteria2; then
+        save_state "INST_HYSTERIA2" "1"
+        save_state "CONF_HYSTERIA2" "1"
+    else
+        log_error "Hysteria2 安装/配置失败，全流程继续其余步骤"
+    fi
 
     load_module mosdns
     if mosdns_installed; then

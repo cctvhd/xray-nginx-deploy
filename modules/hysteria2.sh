@@ -774,9 +774,9 @@ _collect_obfs_password() {
     # ── 11. 写入配置文件 ──────────────────────────────────────
     mkdir -p /etc/hysteria
 
-    local yaml="/etc/hysteria/config.yaml"
-    # 有意清空配置文件，后续以 >> 追加方式逐段写入
-    : > "$yaml"
+    # 先写临时文件，YAML 校验通过才备份旧配置并替换（见 trafficStats 段之后）
+    local yaml
+    yaml=$(mktemp /etc/hysteria/.config.yaml.tmp.XXXXXX)
 
     # listen（参考 hy2.sh: 1574-1580）
     if [[ "${portHoppingStatus}" == "true" ]]; then
@@ -989,6 +989,20 @@ trafficStats:
   secret: ${HY2_PASS}
 EOF
 
+    # YAML 语法检查（hysteria 无纯校验模式，不做 timeout 试跑）
+    if python3 -c 'import yaml' 2>/dev/null; then
+        if ! python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$yaml"; then
+            log_error "Hysteria2 配置 YAML 语法检查失败，保留旧配置"
+            rm -f "$yaml"
+            return 1
+        fi
+    else
+        log_warn "未安装 PyYAML，跳过语法检查"
+    fi
+    [[ -f /etc/hysteria/config.yaml ]] && cp -p /etc/hysteria/config.yaml /etc/hysteria/config.yaml.bak
+    mv -f "$yaml" /etc/hysteria/config.yaml
+    chown hysteria:hysteria /etc/hysteria/config.yaml 2>/dev/null || true
+    chmod 600 /etc/hysteria/config.yaml
     log_info "已写入 /etc/hysteria/config.yaml"
 
     # ── 12. 证书复制到 /etc/hysteria/ ─────────────────────────
@@ -1104,18 +1118,28 @@ HOOK
         (( _wait++ ))
     done
 
-    if ! systemctl start hysteria-server.service; then
-        log_error "Hysteria2 启动命令失败"
-        journalctl -u hysteria-server.service --no-pager -n 20
-    else
+    local _hy2_started=0
+    if systemctl start hysteria-server.service; then
         sleep 2
-        if systemctl is-active --quiet hysteria-server.service; then
-            log_info "Hysteria2 服务已启动"
-        else
-            log_warn "Hysteria2 服务未能正常启动，请检查："
-            log_warn "  journalctl -u hysteria-server.service --no-pager -n 20"
-        fi
+        systemctl is-active --quiet hysteria-server.service && _hy2_started=1
     fi
+    if [[ "$_hy2_started" != "1" ]]; then
+        if [[ -f /etc/hysteria/config.yaml.bak ]]; then
+            cp -p /etc/hysteria/config.yaml.bak /etc/hysteria/config.yaml
+            systemctl start hysteria-server.service 2>/dev/null || true
+            sleep 2
+            if systemctl is-active --quiet hysteria-server.service; then
+                log_error "新配置启动失败，已回滚到旧配置"
+            else
+                log_error "Hysteria2 启动失败（旧配置也无法启动）"
+            fi
+        else
+            log_error "Hysteria2 启动失败（无旧配置可回滚）"
+        fi
+        journalctl -u hysteria-server.service --no-pager -n 20
+        return 1
+    fi
+    log_info "Hysteria2 服务已启动"
 
     # ── 16. 客户端信息 ────────────────────────────────────────
     local client_port_display="${HY2_PORT}"
@@ -1262,6 +1286,6 @@ PYEOF
 run_hysteria2() {
     log_step "========== Hysteria2 安装 =========="
     install_hysteria2
-    configure_hysteria2
+    configure_hysteria2 || return 1
     log_info "========== Hysteria2 安装 & 配置完成 =========="
 }
