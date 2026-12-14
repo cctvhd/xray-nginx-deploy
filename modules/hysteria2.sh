@@ -224,6 +224,11 @@ set_hysteria2_limits() {
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
+    # state 快照：配置失败时还原，保证 state 与线上配置一致（订阅不脱节）
+    local _hy2_state_snap
+    _hy2_state_snap=$(mktemp)
+    cp -p "$STATE_FILE" "$_hy2_state_snap" 2>/dev/null || true
+
     # 记下改之前的跳跃段，结尾时若变了就刷新防火墙清理旧段
     local _old_ph_start _old_ph_end
     _old_ph_start=$(get_state "HYSTERIA2_PH_START" "")
@@ -765,6 +770,9 @@ _collect_obfs_password() {
         done
         if [[ "$_found" != "1" ]]; then
             log_error "Hysteria2 统计端口生成失败：9000-9999 内重试 10 次均被占用/排除"
+            cp -p "$_hy2_state_snap" "$STATE_FILE" 2>/dev/null || true
+            log_warn "已还原 Hysteria2 相关 state"
+            rm -f "$_hy2_state_snap"
             return 1
         fi
         save_state "HYSTERIA2_STATS_PORT" "${ts_port}"
@@ -994,12 +1002,18 @@ EOF
         if ! python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$yaml"; then
             log_error "Hysteria2 配置 YAML 语法检查失败，保留旧配置"
             rm -f "$yaml"
+            cp -p "$_hy2_state_snap" "$STATE_FILE" 2>/dev/null || true
+            log_warn "已还原 Hysteria2 相关 state"
+            rm -f "$_hy2_state_snap"
             return 1
         fi
     else
         log_warn "未安装 PyYAML，跳过语法检查"
     fi
-    [[ -f /etc/hysteria/config.yaml ]] && cp -p /etc/hysteria/config.yaml /etc/hysteria/config.yaml.bak
+    if [[ -f /etc/hysteria/config.yaml ]]; then
+        cp -p /etc/hysteria/config.yaml /etc/hysteria/config.yaml.bak
+        chmod 600 /etc/hysteria/config.yaml.bak
+    fi
     mv -f "$yaml" /etc/hysteria/config.yaml
     chown hysteria:hysteria /etc/hysteria/config.yaml 2>/dev/null || true
     chmod 600 /etc/hysteria/config.yaml
@@ -1126,6 +1140,8 @@ HOOK
     if [[ "$_hy2_started" != "1" ]]; then
         if [[ -f /etc/hysteria/config.yaml.bak ]]; then
             cp -p /etc/hysteria/config.yaml.bak /etc/hysteria/config.yaml
+            chown hysteria:hysteria /etc/hysteria/config.yaml 2>/dev/null || true
+            chmod 600 /etc/hysteria/config.yaml
             systemctl start hysteria-server.service 2>/dev/null || true
             sleep 2
             if systemctl is-active --quiet hysteria-server.service; then
@@ -1137,8 +1153,12 @@ HOOK
             log_error "Hysteria2 启动失败（无旧配置可回滚）"
         fi
         journalctl -u hysteria-server.service --no-pager -n 20
+        cp -p "$_hy2_state_snap" "$STATE_FILE" 2>/dev/null || true
+        log_warn "已还原 Hysteria2 相关 state"
+        rm -f "$_hy2_state_snap"
         return 1
     fi
+    rm -f "$_hy2_state_snap"
     log_info "Hysteria2 服务已启动"
 
     # ── 16. 客户端信息 ────────────────────────────────────────
