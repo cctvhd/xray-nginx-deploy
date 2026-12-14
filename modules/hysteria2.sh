@@ -61,7 +61,7 @@ install_hysteria2() {
 _read_hysteria2() {
     local _prompt="$1" _var="$2"
     if ! read -rp "$_prompt" "$_var"; then
-        log_error "读取输入失败（EOF / 非交互模式）：已中止，未改动任何配置、未重启服务"
+        log_error "读取输入失败（EOF / 非交互模式）：已中止，未改动任何配置、未重启服务" >&2
         if [[ -n "${_hy2_state_snap:-}" && -f "${_hy2_state_snap}" ]]; then
             cp -p "${_hy2_state_snap}" "$STATE_FILE" 2>/dev/null || true
             rm -f "${_hy2_state_snap}"
