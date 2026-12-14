@@ -3552,7 +3552,10 @@ run_cert() {
     local _tsv_before=""
     [[ -f "$TSV_FILE" ]] && _tsv_before=$(md5sum "$TSV_FILE" 2>/dev/null | cut -d' ' -f1)
 
-    python3 "$edit_nodes_script" "$edit_nodes_dir"
+    local _en_mode="" ; local -a _en_args=()
+    read -rp "编辑方式：1=表格（默认） 2=分步向导 [1]: " _en_mode || _en_mode=""
+    [[ "$_en_mode" == "2" ]] && _en_args=(--wizard)
+    python3 "$edit_nodes_script" "$edit_nodes_dir" "${_en_args[@]}"
     # 编辑后，用户按 S 保存并退出，或按 Q 放弃退出。
 
     # 3. 解析 edit_nodes.py 生成的配置并更新 Cloudflare 账号和域名设置

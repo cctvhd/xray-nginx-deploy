@@ -14,7 +14,7 @@ locale.setlocale(locale.LC_ALL, '')
 # 是仓库根、curl 模式是 /etc/xray-deploy，两种启动方式会各看各的表。固定成
 # /etc/xray-deploy 后两种模式同一处，且 config.txt / .config.tsv 里的 Cloudflare
 # API 令牌明文完全不进 git 工作区（无 argv 直跑时尤其重要：旧兜底会把令牌写在仓库根）。
-BASE_DIR = sys.argv[1] if len(sys.argv) > 1 else "/etc/xray-deploy"
+BASE_DIR = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "/etc/xray-deploy"
 os.makedirs(BASE_DIR, exist_ok=True)
 SAVE_FILE = os.path.join(BASE_DIR, "config.txt")     # 对齐版,给人看
 DATA_FILE = os.path.join(BASE_DIR, ".config.tsv")    # Tab 分隔,程序读取
@@ -439,7 +439,7 @@ def _cf_zones(token):
 
 
 def wizard():
-    """分步向导：令牌 → 域名分配 → 只读确认。表格格式不变，老表格 --table。"""
+    """分步向导：令牌 → 域名分配 → 选账号 → 只读确认。默认进表格，--wizard 进向导。"""
     load_file()
     print(f"域名配置向导（{LOAD_NOTE}）")
     print("每步回车 = 沿用当前值；输入 q 退出不保存。\n")
@@ -449,23 +449,29 @@ def wizard():
     for row in data:
         if row[0] and row[0] not in tokens:
             tokens.append(row[0])
+    zone_cache = {}
+    def zones_of(t):
+        if t not in zone_cache:
+            zone_cache[t] = _cf_zones(t) or []
+        return zone_cache[t]
     print(f"── 第 1 步：Cloudflare API 令牌（现有 {len(tokens)} 个）──")
     new_tokens = []
     for i, tok in enumerate(tokens, 1):
-        zones = _cf_zones(tok)
+        zones = zones_of(tok)
         zone_txt = f"可管域名: {', '.join(zones)}" if zones else "（未能验证/无 zone）"
         print(f"  账号{i}: {tok[:8]}… {zone_txt}")
         ans = input(f"  账号{i} 令牌 [回车沿用 / 粘贴新令牌替换 / d 删除]: ").strip()
         if ans.lower() == "q":
             print("已退出，未保存。"); return
         if ans.lower() == "d":
+            new_tokens.append("")   # 占位，保持下标对齐
             continue
         new_tokens.append(ans or tok)
     while True:
         ans = input("  新增账号令牌 [回车跳过]: ").strip()
         if not ans:
             break
-        zones = _cf_zones(ans)
+        zones = zones_of(ans)
         print(f"    {'可管域名: ' + ', '.join(zones) if zones else '⚠ 未能验证该令牌'}")
         new_tokens.append(ans)
     # 令牌写回：按原位置顺序替换，新增的放第一个空令牌行
@@ -474,14 +480,11 @@ def wizard():
         if row[0] in old_tokens:
             idx = old_tokens.index(row[0])
             row[0] = new_tokens[idx] if idx < len(new_tokens) else ""
-    extra = new_tokens[len(old_tokens):]
-    for row in data:
-        if extra and not row[0]:
-            row[0] = extra.pop(0)
 
     # 2) 域名分配：逐协议问域名+模式，默认值=当前值
     print("\n── 第 2 步：域名分配 ──")
-    print("Reality 两行：填域名=自有域自建，留空=借公共大站 SNI")
+    print("回车 = 沿用当前值；输入 - 清空该行域名；Reality 两行：填域名=自有域自建，留空=借公共大站 SNI")
+    print("（向导只管 7 个固定协议行，3 行备用行请用表格模式编辑）")
     for r in range(FIXED_ROWS):
         proto, dom, mode = data[r][1], data[r][2], data[r][3]
         ans = input(f"  {proto} 域名 [{dom or '空'}]: ").strip()
@@ -495,10 +498,47 @@ def wizard():
         elif ans == "2":
             data[r][3] = "直连"
 
+
+    accounts = [t for t in new_tokens if t]
+    print("\n── 第 2b 步：为域名选择 Cloudflare 账号 ──")
+    for r in range(len(data)):
+        dom = data[r][2]
+        if not dom or data[r][0] in accounts:
+            continue
+        if not accounts:
+            print(f"  ⚠ {dom} 没有可用令牌，保存后该域证书会申请失败")
+            continue
+        match = [t for t in accounts
+                 if any(dom == z or dom.endswith("." + z) for z in zones_of(t))]
+        if len(accounts) == 1:
+            pick = accounts[0]
+        elif len(match) == 1:
+            pick = match[0]
+        else:
+            for i, t in enumerate(accounts, 1):
+                print(f"    {i}. 账号{i}: {t[:8]}… {', '.join(zones_of(t)) or '（未能验证）'}")
+            while True:
+                a = input(f"  {dom} 用哪个账号 [1-{len(accounts)}，默认 1]: ").strip()
+                if a.lower() == "q":
+                    print("已退出，未保存。"); return
+                if not a:
+                    a = "1"
+                if a.isdigit() and 1 <= int(a) <= len(accounts):
+                    pick = accounts[int(a) - 1]
+                    break
+                print("    无效输入")
+        data[r][0] = pick
+        print(f"  {dom} → 账号{accounts.index(pick) + 1}")
+    used = {row[0] for row in data if row[2]}
+    for i, t in enumerate(accounts, 1):
+        if t not in used:
+            print(f"  ⚠ 账号{i} 没有分配任何域名，不会生效")
+
     # 3) 只读确认（令牌不明文）
     print("\n── 第 3 步：确认 ──")
     for r in range(FIXED_ROWS):
-        print(f"  {data[r][1]:<22} {data[r][2] or '(空)':<24} {data[r][3]}")
+        acct = f"账号{accounts.index(data[r][0]) + 1}" if data[r][0] in accounts else "(无账号)"
+        print(f"  {data[r][1]:<22} {data[r][2] or '(空)':<24} {data[r][3]:<6} {acct}")
     if any(r[2] == "example.com" for r in data):
         print("⚠ 还有一行是内置占位符 example.com，这样保存会删掉本机已注册的全部证书！")
     ans = input("保存？[Y/n]: ").strip().lower()
