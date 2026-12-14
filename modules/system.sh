@@ -883,6 +883,13 @@ upgrade_kernel() {
 
     if rpm -q kernel-ml >/dev/null 2>&1; then
         log_info "已安装 kernel-ml，跳过（不做任何改动）"
+        # 已在运行 kernel-ml 时清掉旧的 KERNEL_UPGRADED，避免一键末尾反复提示重启
+        local _ml_ver
+        _ml_ver=$(rpm -q kernel-ml --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -1) || true
+        if [[ -n "$_ml_ver" && "$(uname -r)" == "$_ml_ver" ]]; then
+            KERNEL_UPGRADED=0
+            save_state "KERNEL_UPGRADED" "0"
+        fi
         return 0
     fi
     # Secure Boot 判断

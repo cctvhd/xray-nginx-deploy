@@ -4504,7 +4504,7 @@ run_full_install_flow() {
 
     log_info "全流程安装完成"
 
-    if [[ "$(get_state KERNEL_UPGRADED 0)" == "1" ]]; then
+    if [[ "${KERNEL_UPGRADED:-0}" == "1" ]]; then
         local _ans=""
         read -rp "新内核已安装，是否现在重启以启用新内核？[y/N]: " _ans || _ans=""
         if [[ "${_ans,,}" == "y" ]]; then

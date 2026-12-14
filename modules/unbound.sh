@@ -339,6 +339,11 @@ _unbound_install_config() {
     chmod 640 "$target"
 }
 
+_unbound_fallback_public_dns() {
+    chattr -i /etc/resolv.conf 2>/dev/null || true
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+}
+
 _unbound_restart_or_restore() {
     if systemctl restart unbound 2>/dev/null; then
         sleep 2
@@ -356,8 +361,7 @@ _unbound_restart_or_restore() {
             return 1
         fi
     fi
-    chattr -i /etc/resolv.conf 2>/dev/null || true
-    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+    _unbound_fallback_public_dns
     log_error "unbound 仍无法启动，已临时把 resolv.conf 改为公共 DNS，请检查配置"
     return 1
 }
@@ -695,7 +699,11 @@ run_unbound() {
                 disable_systemd_resolved
                 download_root_hints
                 init_trust_anchor
-                generate_unbound_config || return 1
+                if ! generate_unbound_config; then
+                    _unbound_fallback_public_dns
+                    log_error "Unbound 配置生成失败，已临时把 resolv.conf 改为公共 DNS"
+                    return 1
+                fi
                 init_unbound_control
                 start_unbound
 	trap - EXIT
@@ -744,7 +752,11 @@ run_unbound() {
         disable_systemd_resolved
         download_root_hints
         init_trust_anchor
-        generate_unbound_config || return 1
+        if ! generate_unbound_config; then
+            _unbound_fallback_public_dns
+            log_error "Unbound 配置生成失败，已临时把 resolv.conf 改为公共 DNS"
+            return 1
+        fi
         init_unbound_control
         start_unbound
         remove_root_update_job
