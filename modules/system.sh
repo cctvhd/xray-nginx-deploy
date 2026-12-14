@@ -512,6 +512,8 @@ net.ipv4.tcp_max_syn_backlog = ${SYSCTL_SOMAXCONN}
 net.core.netdev_max_backlog  = 30000
 net.ipv4.tcp_max_tw_buckets  = 262144
 net.ipv4.ip_local_port_range = 10000 65535
+# 15353 = mosdns-x DoH 后端（固定监听，落在临时端口范围内，保留防出站连接占用导致 mosdns 重启绑定失败）
+net.ipv4.ip_local_reserved_ports = 15353
 
 # --- TCP 行为优化 ---
 net.ipv4.tcp_keepalive_time        = 300
