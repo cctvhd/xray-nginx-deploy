@@ -953,11 +953,18 @@ EOF
     # 端口首次随机生成后存 state，以后复用；每次重配都变会断监控/防火墙规则。
     local ts_port
     ts_port="$(get_state "HYSTERIA2_STATS_PORT" "")"
-    if [[ -z "${ts_port}" ]] || ! [[ "${ts_port}" =~ ^[0-9]+$ ]] || (( ts_port < 10001 || ts_port > 65534 )); then
-        ts_port=$(( (RANDOM % (65534 - 10001)) + 10001 ))
+    # 统计端口固定在 9000-9999：避开临时端口范围 10000-65535，
+    # 否则出站连接可能占用该端口，导致 hysteria 重启绑定失败。
+    # state 里的旧值（>=10000）会被下面的判断视为无效并重新生成。
+    if [[ -z "${ts_port}" ]] || ! [[ "${ts_port}" =~ ^[0-9]+$ ]] || (( ts_port < 9000 || ts_port > 9999 )); then
+        local _old_ts_port="${ts_port}" _try
+        for _try in $(seq 1 10); do
+            ts_port=$(( RANDOM % 1000 + 9000 ))
+            ss -lntu 2>/dev/null | grep -qE "[:.]${ts_port}[[:space:]]" || break
+        done
         save_state "HYSTERIA2_STATS_PORT" "${ts_port}"
+        [[ -n "${_old_ts_port}" ]] && log_info "Hysteria2 统计端口已从 ${_old_ts_port} 改为 ${ts_port}（避开临时端口范围）"
     fi
-    [[ "${ts_port}" == "${HY2_PORT}" ]] && ts_port=$(( HY2_PORT + 1 ))
     cat >> "$yaml" << EOF
 trafficStats:
   listen: 127.0.0.1:${ts_port}
