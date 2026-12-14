@@ -1632,6 +1632,9 @@ save_cert_request_status() {
         echo "# --- CERT_SUCCESS_ROOTS ---"
         for _item in "${CERT_SUCCESS_ROOTS[@]}"; do echo "$_item"; done
         echo "# --- END CERT_SUCCESS_ROOTS ---"
+        echo "# --- CERT_RENEWED_ROOTS ---"
+        for _item in "${CERT_RENEWED_ROOTS[@]}"; do echo "$_item"; done
+        echo "# --- END CERT_RENEWED_ROOTS ---"
         echo "# --- CERT_EXISTING_ROOTS ---"
         for _item in "${CERT_EXISTING_ROOTS[@]}"; do echo "$_item"; done
         echo "# --- END CERT_EXISTING_ROOTS ---"
@@ -1666,6 +1669,10 @@ load_cert_request_status() {
                 _section="SUCCESS"; continue ;;
             "# --- END CERT_SUCCESS_ROOTS ---")
                 _section=""; continue ;;
+            "# --- CERT_RENEWED_ROOTS ---")
+                _section="RENEWED"; continue ;;
+            "# --- END CERT_RENEWED_ROOTS ---")
+                _section=""; continue ;;
             "# --- CERT_EXISTING_ROOTS ---")
                 _section="EXISTING"; continue ;;
             "# --- END CERT_EXISTING_ROOTS ---")
@@ -1684,6 +1691,7 @@ load_cert_request_status() {
 
         case "$_section" in
             SUCCESS) CERT_SUCCESS_ROOTS+=("$_line") ;;
+            RENEWED) CERT_RENEWED_ROOTS+=("$_line") ;;
             EXISTING) CERT_EXISTING_ROOTS+=("$_line") ;;
             FAILED) CERT_FAILED_ROOTS+=("$_line") ;;
             CF) FAILED_CF_ACCOUNTS+=("$_line") ;;
@@ -1696,7 +1704,7 @@ load_cert_request_status() {
 # ── 汇总展示证书请求结果 ─────────────────────────────────────
 show_cert_request_summary() {
     local _v
-    for _v in CERT_SUCCESS_ROOTS CERT_RENEWED_ROOTS CERT_EXISTING_ROOTS CERT_FAILED_ROOTS; do
+    for _v in CERT_SUCCESS_ROOTS CERT_RENEWED_ROOTS CERT_EXISTING_ROOTS CERT_FAILED_ROOTS FAILED_CF_ACCOUNTS; do
         declare -p "$_v" >/dev/null 2>&1 || declare -g -a "$_v=()"
     done
     echo ""
