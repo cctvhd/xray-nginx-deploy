@@ -4345,6 +4345,14 @@ do_cleanup() {
     done_return
 }
 
+_full_install_abort() {
+    log_error "$1，全流程中止（已完成的步骤保持原样，修好后可重跑一键安装或单项菜单）"
+    if [[ "${KERNEL_UPGRADED:-0}" == "1" ]]; then
+        log_warn "本次已安装新内核，尚未重启；请稍后手动 reboot 使新内核生效"
+    fi
+    return 1
+}
+
 run_full_install_flow() {
     log_step "开始全流程安装..."
     echo ""
@@ -4374,7 +4382,10 @@ run_full_install_flow() {
     save_state "INST_NGINX" "1"
 
     load_module cert
-    run_cert
+    if ! run_cert; then
+        _full_install_abort "证书/配置表流程未完成（INST_CERT 未写入）"
+        return 1
+    fi
     # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
     # 的「配置域名表」/「刷新/修复域名协议分配」写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
@@ -4428,7 +4439,7 @@ run_full_install_flow() {
     generate_xray_params
     # 规则 3 冲突（两 Reality 槽同域名）→ 中止全流程，不写 config.json
     if ! collect_reality_params; then
-        log_error "Reality 伪装参数未就绪（见上方冲突说明），全流程中止"
+        _full_install_abort "Reality 伪装参数未就绪（见上方冲突说明）"
         return 1
     fi
     generate_xray_config
