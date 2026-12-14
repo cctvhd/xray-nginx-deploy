@@ -4503,10 +4503,21 @@ run_full_install_flow() {
     declare -F setup_selinux_policy >/dev/null 2>&1 && setup_selinux_policy || true
 
     log_info "全流程安装完成"
+
+    if [[ "$(get_state KERNEL_UPGRADED 0)" == "1" ]]; then
+        local _ans=""
+        read -rp "新内核已安装，是否现在重启以启用新内核？[y/N]: " _ans || _ans=""
+        if [[ "${_ans,,}" == "y" ]]; then
+            log_warn "正在重启系统..."
+            reboot
+        else
+            log_info "已跳过重启，请稍后手动执行 reboot 使新内核生效"
+        fi
+    fi
 }
 
 do_full_install() {
-    FULL_INSTALL=1
+    local FULL_INSTALL=1
     run_full_install_flow
     done_return
 }

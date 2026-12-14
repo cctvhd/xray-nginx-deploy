@@ -159,7 +159,7 @@ generate_mosdns_config() {
 
     if [[ -f "$MOSDNS_CONFIG" ]]; then
         local bk latest_bk
-        latest_bk=$(ls -t "${MOSDNS_CONFIG}".bk.* 2>/dev/null | head -1)
+        latest_bk=$(ls -t "${MOSDNS_CONFIG}".bk.* 2>/dev/null | head -1 || true)
         if [[ -n "$latest_bk" ]] && cmp -s "$MOSDNS_CONFIG" "$latest_bk"; then
             log_warn "mosdns-x 配置已存在且与最近备份相同，不再新建备份: ${MOSDNS_CONFIG}"
             return 0

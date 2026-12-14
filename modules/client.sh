@@ -174,10 +174,10 @@ for obj in (cdn, real):
 " 2>/dev/null || true)
     if [[ -z "${XHTTP_EXTRA_CDN_ENC:-}" ]]; then
         # python 失败时的兜底（padding 取默认值）
-        XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-300"}'
-        XHTTP_EXTRA_CDN_ENC='%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%20%2216-32%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%2C%0A%20%20%22xPaddingBytes%22%3A%20%22100-300%22%0A%7D'
-        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-300","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
-        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-300%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D'
+        XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-1000"}'
+        XHTTP_EXTRA_CDN_ENC='%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%20%2216-32%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%2C%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%0A%7D'
+        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-1000","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
+        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D'
     fi
 
     # CDN 节点分享链接的 encryption 参数（字符均为 URI 安全字符，无需编码）
@@ -333,9 +333,9 @@ gen_reality_url() {
 
     local spider_encoded
     spider_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${REALITY_SPIDER_X:-/api/health}'))
-" 2>/dev/null || echo "%2Fapi%2Fhealth")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1]))
+" "${REALITY_SPIDER_X:-/api/health}" 2>/dev/null || echo "%2Fapi%2Fhealth")
 
     # 优先用自有直连域名（支持双栈），不使用公共 SNI 作连接地址
     # 规则 2：连接地址 = 配置表第 4 行分配给本槽的域名；无则回退服务器 IP
@@ -367,10 +367,6 @@ gen_anytls_url() {
         return
     fi
 
-    if [[ "${SINGBOX_PASSWORD}" == *"#"* || "${SINGBOX_PASSWORD}" == *"?"* || "${SINGBOX_PASSWORD}" == *"&"* ]]; then
-        log_warn "AnyTLS 密码包含 URI 保留字符，若客户端导入失败请直接使用输出文件中的原始密码"
-    fi
-
     local password_encoded
     password_encoded=$(python3 -c "
 import sys, urllib.parse
@@ -397,12 +393,12 @@ gen_hysteria2_url() {
     password_encoded=$(python3 -c "
 import sys, urllib.parse
 print(urllib.parse.quote(sys.argv[1], safe=''))
-" 2>/dev/null || echo "${HYSTERIA2_PASSWORD}")
+" "$HYSTERIA2_PASSWORD" 2>/dev/null || echo "${HYSTERIA2_PASSWORD}")
     local obfs_password_encoded
     obfs_password_encoded=$(python3 -c "
 import sys, urllib.parse
 print(urllib.parse.quote(sys.argv[1], safe=''))
-" 2>/dev/null || echo "${HYSTERIA2_OBFS_PASSWORD}")
+" "$HYSTERIA2_OBFS_PASSWORD" 2>/dev/null || echo "${HYSTERIA2_OBFS_PASSWORD}")
 
     local extra_params="sni=${HYSTERIA2_DOMAIN}&insecure=0"
     [[ -n "${HYSTERIA2_PH_START:-}" && -n "${HYSTERIA2_PH_END:-}" ]] && extra_params+="&mport=${HYSTERIA2_PH_START}-${HYSTERIA2_PH_END}"
@@ -546,6 +542,7 @@ show_client_links() {
         echo "# ============================================================"
         echo ""
     } > "$output_file"
+    chmod 600 "$output_file"
 
     if [[ -n "${SUBSCRIPTION_URL:-}" ]]; then
         echo -e "${GREEN}[订阅链接: ${SUBSCRIPTION_NAME}]${NC}"

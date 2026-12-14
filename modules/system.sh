@@ -326,8 +326,16 @@ optimize_hardware_interrupts() {
 
     log_info "检测到主网卡: $main_iface (环境: ${VIRT_TYPE:-unknown})"
 
+    local _irqbalance_active=0
     if systemctl is-active --quiet irqbalance 2>/dev/null; then
+        _irqbalance_active=1
         log_info "irqbalance 保持运行（只设置 RPS/RFS，不停用）"
+    elif systemctl list-unit-files irqbalance.service 2>/dev/null | grep -q '^irqbalance'; then
+        # 已安装但未 enable（旧版本脚本禁用过）：恢复启用
+        if systemctl enable --now irqbalance 2>/dev/null; then
+            _irqbalance_active=1
+            log_info "irqbalance 已安装未启用，已 enable --now 恢复"
+        fi
     fi
 
     local channels=1
@@ -345,6 +353,9 @@ optimize_hardware_interrupts() {
         log_info "多队列网卡 (${channels} 队列)，执行 IRQ + XPS CPU 亲和性绑定..."
 
         local core_idx=0
+        if [[ "$_irqbalance_active" == "1" ]]; then
+            log_info "irqbalance 运行中，跳过手工 IRQ 亲和性绑定（只做 XPS）"
+        else
         while read -r irq_num; do
             local mask
             mask=$(printf "%x" $((1 << (core_idx % HW_CPU_CORES))))
@@ -352,6 +363,7 @@ optimize_hardware_interrupts() {
             (( core_idx++ )) || true
         done < <(grep -E "${main_iface}" /proc/interrupts \
                  | awk '{print $1}' | tr -d ':')
+        fi
 
         local q_idx=0
         for xps_file in /sys/class/net/"$main_iface"/queues/tx-*/xps_cpus; do
@@ -419,6 +431,7 @@ optimize_sysctl() {
     local rmem_max=$(( (total_mem_kb * 64 + 16777215) / 16777216 * 16777216 ))
     (( rmem_max < 16777216 )) && rmem_max=16777216
     (( rmem_max > 268435456 )) && rmem_max=268435456
+    SYSCTL_RMEM_MAX=${rmem_max}
     local wmem_max=${rmem_max}
 
     # Socket 缓冲默认：上限 / 512
@@ -776,7 +789,7 @@ print_optimization_summary() {
     log_info "BBR + FQ   : 已启用"
     log_info "ECN 模式   : ${SYSCTL_ECN:-2} (协商模式)"
     log_info "somaxconn  : ${SYSCTL_SOMAXCONN}"
-    log_info "缓冲区上限 : rmem/wmem = $(( ${rmem_max:-134217728} / 1048576 ))MB (内核自适应分配)"
+    log_info "缓冲区上限 : rmem/wmem = $(( ${SYSCTL_RMEM_MAX:-134217728} / 1048576 ))MB (内核自适应分配)"
     log_info "TCP 内存池 : 物理内存 2%~25% (压力时自动回收)"
     log_info "nofile 限制: ${GLOBAL_NOFILE_LIMIT}"
     if [[ "${KERNEL_UPGRADED:-0}" == "1" ]]; then
@@ -885,8 +898,8 @@ upgrade_kernel() {
         fi
     fi
     if [[ $_sb -eq 1 ]]; then
-        log_error "Secure Boot 已开启，ELRepo kernel-ml 未签名无法启动，拒绝安装"
-        return 1
+        log_warn "Secure Boot 已开启，跳过 kernel-ml 安装"
+        return 0
     fi
     local _ans=""
     read -rp "安装 ELRepo mainline 内核？风险：主线内核没有发行版的长期维护，更新频繁。[y/N]: " _ans || _ans=""

@@ -351,7 +351,10 @@ _unbound_restart_or_restore() {
     done
     if systemctl restart unbound 2>/dev/null; then
         sleep 2
-        systemctl is-active --quiet unbound && return 0
+        if systemctl is-active --quiet unbound; then
+            log_error "新配置启动失败，已回滚到旧配置"
+            return 1
+        fi
     fi
     chattr -i /etc/resolv.conf 2>/dev/null || true
     printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
@@ -509,8 +512,6 @@ generate_custom_config() {
     UNBOUND_SERVICE_NAME=$(infer_unbound_service_name)
     mkdir -p /etc/unbound/conf.d
 
-    rm -f "/etc/unbound/conf.d/${UNBOUND_SERVICE_NAME}.conf"
-
 	# 清理 unbound 包自带或残留的配置文件，避免与脚本主配置冲突
 	rm -f /etc/unbound/conf.d/remote-control.conf
 	rm -f /etc/unbound/conf.d/example.com.conf
@@ -565,7 +566,10 @@ CUSTOM_EOF
 
 generate_unbound_config() {
     generate_main_config || return 1
-    generate_custom_config || return 1
+    if ! generate_custom_config; then
+        [[ -f /etc/unbound/unbound.conf.bak ]] && cp -f /etc/unbound/unbound.conf.bak /etc/unbound/unbound.conf
+        return 1
+    fi
 }
 
 init_unbound_control() {
@@ -691,7 +695,7 @@ run_unbound() {
                 disable_systemd_resolved
                 download_root_hints
                 init_trust_anchor
-                generate_unbound_config
+                generate_unbound_config || return 1
                 init_unbound_control
                 start_unbound
 	trap - EXIT
@@ -705,17 +709,18 @@ run_unbound() {
                 chown unbound:unbound /var/lib/unbound 2>/dev/null || true
                 download_root_hints
                 init_trust_anchor
-                generate_unbound_config
-                systemctl restart unbound
-                sleep 2
-                if systemctl is-active --quiet unbound; then
+                if ! generate_unbound_config; then
+                    log_error "Unbound 配置生成失败"
+                    return 1
+                fi
+                if _unbound_restart_or_restore; then
                     setup_resolv_conf
                     verify_unbound
                     remove_root_update_job
                 else
                     log_error "Unbound 重启失败"
                     journalctl -u unbound -n 20 --no-pager
-                    exit 1
+                    return 1
                 fi
                 ;;
             *)
@@ -739,7 +744,7 @@ run_unbound() {
         disable_systemd_resolved
         download_root_hints
         init_trust_anchor
-        generate_unbound_config
+        generate_unbound_config || return 1
         init_unbound_control
         start_unbound
         remove_root_update_job
