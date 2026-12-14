@@ -2256,7 +2256,10 @@ do_inst_nginx() {
 do_inst_cert() {
     load_os_info
     load_module cert
-    run_cert
+    if ! run_cert; then
+        log_warn "证书/配置表流程未完成，未记为已完成（INST_CERT 未写入）"
+        return 1
+    fi
 
     # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
     # 的「配置域名表」/「刷新/修复域名协议分配」写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
@@ -2390,8 +2393,15 @@ do_inst_mosdns() {
         log_warn "配置表里还没有已注册域名，DoH 入口需要证书 + 一个 443 SNI 空闲的域"
     fi
 
-    run_mosdns
-    save_state "INST_MOSDNS" "1"
+    if run_mosdns; then
+        save_state "INST_MOSDNS" "1"
+    elif mosdns_installed; then
+        save_state "INST_MOSDNS" "1"
+        log_warn "mosdns-x 已安装，但自检或 DoH 入口未完成，可再进本项补配"
+    else
+        log_error "mosdns-x 安装失败（未记为已安装）"
+        return 1
+    fi
     done_return
 }
 
