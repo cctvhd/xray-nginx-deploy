@@ -498,7 +498,7 @@ _collect_obfs_password() {
         obfs_status="true"
         obfs_type="salamander"
         obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
-        obfs_pass="$(_collect_obfs_password "${obfs_pass}")"
+        obfs_pass="$(_collect_obfs_password "${obfs_pass}")" || exit 1
         if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
             log_info "混淆: salamander (密码=认证口令，未设独立混淆密码)"
         else
@@ -512,7 +512,7 @@ _collect_obfs_password() {
         obfs_status="true"
         obfs_type="gecko"
         obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
-        obfs_pass="$(_collect_obfs_password "${obfs_pass}")"
+        obfs_pass="$(_collect_obfs_password "${obfs_pass}")" || exit 1
         if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
             log_info "混淆: gecko (实验性，密码=认证口令，未设独立混淆密码)"
         else
