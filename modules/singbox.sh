@@ -196,6 +196,27 @@ generate_singbox_config() {
         ],
         "action": "reject"
       },'
+    # geosite-cn 误杀例外：共享列表见 install.sh GEOSITE_CN_EXCEPTION_DOMAINS。
+    # 例外走 direct（路由）/ local_recursive（DNS），排在 geosite-cn→warp 之前。
+    local -a _geosite_cn_exceptions=()
+    if declare -p GEOSITE_CN_EXCEPTION_DOMAINS >/dev/null 2>&1; then
+        _geosite_cn_exceptions=("${GEOSITE_CN_EXCEPTION_DOMAINS[@]}")
+    else
+        _geosite_cn_exceptions=(gstatic.com googleapis.com gvt2.com)
+    fi
+    local _exc_json="" _exc_domain
+    for _exc_domain in "${_geosite_cn_exceptions[@]}"; do
+        [[ -n "$_exc_json" ]] && _exc_json+=","
+        _exc_json+="\"${_exc_domain}\""
+    done
+    local geosite_cn_exception_rule='      {
+        "domain_suffix": ['"${_exc_json}"'],
+        "outbound": "direct"
+      },'
+    local geosite_cn_exception_dns_rule='      {
+        "domain_suffix": ['"${_exc_json}"'],
+        "server": "local_recursive"
+      },'
     if is_ipv6_preferred 2>/dev/null; then
         dns_strategy="prefer_ipv6"
     else
@@ -224,6 +245,7 @@ generate_singbox_config() {
       }
     ],
     "rules": [
+${geosite_cn_exception_dns_rule}
       {
         "rule_set": ["geosite-cn"],
         "server":   "warp-dns"
@@ -314,6 +336,7 @@ generate_singbox_config() {
         "action":        "reject"
       },
 ${blocked_domains_rule}
+${geosite_cn_exception_rule}
       {
         "rule_set": ["geosite-cn"],
         "outbound": "warp"

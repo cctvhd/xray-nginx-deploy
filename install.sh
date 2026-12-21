@@ -17,6 +17,14 @@ is_ipv6_preferred() {
     esac
 }
 
+# ── geosite:cn 误杀例外（Google 域名被上游 cn 分类收录）──────
+# gstatic.com 等被 geosite 的 cn 分类收录，Hy2 的 reject(geosite:cn)
+# 会误杀，Xray/SingBox 的 geosite:cn→warp 会错走 WARP 出口。
+# 三处模块从这份共享列表生成各自语法（Hy2 suffix: / Xray domain: /
+# SingBox domain_suffix），例外规则排在 geosite:cn 规则之前。
+# 以后发现新的误杀域名只改这里一处。
+GEOSITE_CN_EXCEPTION_DOMAINS=(gstatic.com googleapis.com gvt2.com)
+
 # ============================================================
 # xray-nginx-deploy main entry
 # GitHub: https://github.com/cctvhd/xray-nginx-deploy

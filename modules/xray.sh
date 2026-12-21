@@ -1680,6 +1680,28 @@ XHTTPIN
                 "outboundTag": "block"
             },'
 
+    # geosite:cn 误杀例外：共享列表见 install.sh GEOSITE_CN_EXCEPTION_DOMAINS。
+    # 例外走 direct，排在 geosite:cn→warp 之前；DNS 侧同样把例外域
+    # 放进 local-dns，避免解析走 warp-dns。
+    local -a _geosite_cn_exceptions=()
+    if declare -p GEOSITE_CN_EXCEPTION_DOMAINS >/dev/null 2>&1; then
+        _geosite_cn_exceptions=("${GEOSITE_CN_EXCEPTION_DOMAINS[@]}")
+    else
+        _geosite_cn_exceptions=(gstatic.com googleapis.com gvt2.com)
+    fi
+    local _geosite_cn_exception_json
+    _geosite_cn_exception_json=$(_xray_route_domains "domain" "${_geosite_cn_exceptions[@]}")
+    local _geosite_cn_exception_routing='            {
+                "type":        "field",
+                "domain":      ['"${_geosite_cn_exception_json}"'],
+                "outboundTag": "direct"
+            },'
+    local _geosite_cn_exception_dns=""
+    local _exc_domain
+    for _exc_domain in "${_geosite_cn_exceptions[@]}"; do
+        _geosite_cn_exception_dns+=",$(printf '\n                    "domain:%s"' "$_exc_domain")"
+    done
+
     _tmp_dir=$(mktemp -d); _conf_path="${_tmp_dir}/config.json"
 
     # 自有域名走本地 Unbound 解析：避免每次触发 DNS 回落警告刷屏（DK2 日志治理）。
@@ -1715,7 +1737,7 @@ XHTTPIN
                     "geosite:github",
                     "geosite:cloudflare",
                     "geosite:netflix",
-                    "geosite:openai"${_self_dns_domains}
+                    "geosite:openai"${_geosite_cn_exception_dns}${_self_dns_domains}
                 ],
                 "expectIPs":    ["geoip:!cn"],
                 "skipFallback": true,
@@ -1757,6 +1779,7 @@ ${_dokodemo_xhttp_routing}
                 "outboundTag": "block"
             },
 ${_blocked_domains_routing}
+${_geosite_cn_exception_routing}
             {
                 "type":        "field",
                 "domain":      ["geosite:cn", "geosite:tld-cn"],

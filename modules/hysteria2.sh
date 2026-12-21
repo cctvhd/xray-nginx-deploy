@@ -945,6 +945,20 @@ EOF
     [[ "${block_http3}" == "true" ]] && acl_entries+=("reject(all, udp/443)")
     acl_entries+=("reject(10.0.0.0/8)" "reject(172.16.0.0/12)" "reject(192.168.0.0/16)")
     acl_entries+=("reject(127.0.0.0/8)" "reject(fc00::/7)" "reject(::1/128)")
+    # geosite:cn 误杀例外：共享列表见 install.sh GEOSITE_CN_EXCEPTION_DOMAINS。
+    # suffix: 匹配裸域及全部子域（Hy2 ACL 原生语法）；例外出站与最后一条
+    # final 保持一致（将来加链式开关时只改 _acl_final_outbound 一处）。
+    local _acl_final_outbound="direct"
+    local -a _geosite_cn_exceptions=()
+    if declare -p GEOSITE_CN_EXCEPTION_DOMAINS >/dev/null 2>&1; then
+        _geosite_cn_exceptions=("${GEOSITE_CN_EXCEPTION_DOMAINS[@]}")
+    else
+        _geosite_cn_exceptions=(gstatic.com googleapis.com gvt2.com)
+    fi
+    local _exc_domain
+    for _exc_domain in "${_geosite_cn_exceptions[@]}"; do
+        acl_entries+=("${_acl_final_outbound}(suffix:${_exc_domain})")
+    done
     acl_entries+=("reject(geosite:cn)" "reject(geosite:tld-cn)" "reject(geoip:cn)")
     # 屏蔽域名（PT 站等）— 三处同源：modules/xray.sh / modules/singbox.sh / 本文件，改要一起改。
     # 服务端兜底：客户端路由指对了它永不触发；指错了这几个站直接被拒（不是改走直连）。
@@ -953,7 +967,7 @@ EOF
     acl_entries+=("reject(suffix:btschool.club)" "reject(suffix:pthome.org)")
     acl_entries+=("reject(suffix:tjupt.org)" "reject(suffix:m-team.cc)")
     acl_entries+=("reject(suffix:nanyangpt.com)")
-    acl_entries+=("direct(all)")
+    acl_entries+=("${_acl_final_outbound}(all)")
     {
         echo "acl:"
         echo "  geoip: /var/lib/hysteria/geoip.dat"
