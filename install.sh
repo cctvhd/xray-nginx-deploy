@@ -82,12 +82,17 @@ init_module_list() {
 
 init_module_list
 
-RED='\033[0;31m'
+RED='\033[1;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
+BLUE='\033[1;36m'
 CYAN='\033[0;36m'
+WHITE='\033[0;97m'
+GRAY='\033[0;90m'
 NC='\033[0m'
+if [[ -n "${NO_COLOR:-}" ]]; then
+    RED=''; GREEN=''; YELLOW=''; BLUE=''; CYAN=''; WHITE=''; GRAY=''; NC=''
+fi
 
 log_info()  { echo -e "${GREEN}[INFO]${NC} $*"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
@@ -105,7 +110,7 @@ log_step()  { echo -e "${CYAN}[STEP]${NC} $*"; }
 #   +------+--------------+--------------------+
 # ⚠️ 为什么要**画边框**（ASCII 的 + - |，与 edit_nodes.py 一致）：只有空格对齐、没有竖线的
 #    输出，肉眼读起来是「一列列的文本」而不是表格 —— 用户 2026-09-30 的原话是
-#    「我要的是表格」「你这是逗我吗」。他平时在配置表（5→1）里看到的就是这种带框的
+#    「我要的是表格」「你这是逗我吗」。他平时在配置表（「域名与证书 → 申请证书/配置表 → 配置域名表」）里看到的就是这种带框的
 #    ASCII 表，**边框是「这是个表格」的视觉标志**，不是装饰。
 # ⚠️ 为什么不用 printf "%-20s"：printf 按**字符数**补空格，而中文/全角符号在终端
 #    占 2 列 —— 表头（多为中文）与数据行（多为 ASCII）从第二列起就差几个字符，
@@ -115,7 +120,7 @@ log_step()  { echo -e "${CYAN}[STEP]${NC} $*"; }
 # 依赖 python3（配置表编辑器 edit_nodes.py 本就要求它）。
 # ⚠️ modules/cert.sh 顶部有一份 `declare -F render_table || ...` 的**同实现兜底**，
 #    改这里必须同步改那里：install.sh 与模块是两条独立更新通道，模块可能比
-#    install.sh 新（curl 模式每次拉 / 菜单 s 同步），那时模块调不到本函数会报
+#    install.sh 新（curl 模式每次拉 / 「维护 → 同步模块」同步），那时模块调不到本函数会报
 #    `render_table: command not found`，整张表变成一行报错（2026-09-30 实机踩到）。
 render_table() {
     local _spec="$1"
@@ -955,7 +960,7 @@ _migrate_xray_proto_v1_to_v2() {
 #   _D_ALL _D_CDN _D_DIRECT
 #   _D_C_XHTTP _D_C_GRPC _D_C_REALITY _D_C_XHTTP_REALITY
 #   _D_C_SINGBOX _D_C_HYSTERIA2 _D_C_NAIVE        （空格分隔；无候选 = 空串）
-# 规则 1（2026-10-02）：只有主菜单 5 的子选项 1/3 能**修改**域名分配；
+# 规则 1（2026-10-02）：只有「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」能**修改**域名分配；
 #   nginx/xray/client/启动自愈一律只读。故这里只算，持久化交给 rebuild_protocol_domains。
 # ⚠️ 循环变量一律 local：bash 动态作用域会污染调用方同名变量（本文件已有先例）。
 _derive_domain_vars() {
@@ -1008,14 +1013,14 @@ _pick_protocol_primary() {
     printf '%s\n' "${_cands[-1]}"
 }
 
-# ── 只读派生（非菜单 5 路径用）：算到内存 + 一次性告警，**绝不写 state** ──
-# 规则 1：状态丢失后不再自动「自愈」回 state —— 那是域名分配，只能由 5→1/5→3 做。
+# ── 只读派生（非配置表路径用）：算到内存 + 一次性告警，**绝不写 state** ──
+# 规则 1：状态丢失后不再自动「自愈」回 state —— 那是域名分配，只能由「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」做。
 _DOMAIN_READONLY_WARNED=""
 _domain_state_readonly_warn() {
     [[ -n "$_DOMAIN_READONLY_WARNED" ]] && return 0
     _DOMAIN_READONLY_WARNED=1
     log_warn "域名分配以配置表为准：本次仅按注册表把派生值算到内存，**未写 state**"
-    log_warn "  如需持久化/修复派生（例如 state 缺域名），请到主菜单 5→1（或 5→3）重跑一次"
+    log_warn "  如需持久化/修复派生（例如 state 缺域名），请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重跑一次"
 }
 _domain_state_readonly_refresh() {
     _derive_domain_vars
@@ -1077,7 +1082,7 @@ rebuild_protocol_domains() {
 }
 
 # ── 域名分配变更 → 级联重建相关产物（通用，不含任何具体域名）────
-# 由 modules/cert.sh refresh_domain_assignments（5→3 改表）与
+# 由 modules/cert.sh refresh_domain_assignments（「域名与证书 → 申请证书/配置表 → 刷新/修复域名协议分配」改表）与
 # apply_reality_sni_changes（SNI 来源切换）调用。
 # 用法: regen_after_domain_change [--sni-only] <changed-slot>...
 #   --sni-only    SNI 来源切换专用：只重建 nginx / xray / 订阅，**跳过 Unbound**
@@ -1090,13 +1095,13 @@ rebuild_protocol_domains() {
 #   hysteria2     → 重拷 letsencrypt 证书 + 伪装目录跟随新域 + 重启
 #   grpc          → 无服务端产物，仅交给下方 nginx+订阅
 #   任一变化      → do_conf_nginx 全量重建（SNI map/servers/伪装 webroot），再 do_client
-# 全程守卫"服务已配置 + state 参数齐 → 无交互重建；缺则打印需手动跑的主菜单键"。
+# 全程守卫"服务已配置 + state 参数齐 → 无交互重建；缺则打印需手动跑的菜单入口"。
 # 函数自身不做 diff；是否触发由调用方决定。
 regen_after_domain_change() {
     # --sni-only：SNI 来源切换（Reality 自建↔借公共）专用。该切换**不改**
     # DIRECT_DOMAINS / CDN_DOMAINS（已活机验证：_build_own_domain_zones 输出逐字节不变），
     # 故不该牵动 Unbound；本模式只重建 nginx / xray / 客户端订阅。
-    # 不带该参数（= 主菜单 5→3 改表后的级联）保持原行为，Unbound 照常刷新。
+    # 不带该参数（= 「域名与证书 → 申请证书/配置表 → 刷新/修复域名协议分配」改表后的级联）保持原行为，Unbound 照常刷新。
     local _sni_only=0
     if [[ "${1:-}" == "--sni-only" ]]; then _sni_only=1; shift; fi
     local slot
@@ -1122,25 +1127,25 @@ regen_after_domain_change() {
             && _regen_xray_from_state; then
             log_info "已重建: Xray config"
         else
-            manual+=("Xray（主菜单 x 重新配置，或 11 配置）")
+            manual+=("Xray（「协议服务 → Xray → 重新配置」，或配置）")
         fi
     fi
     if (( do_singbox )); then
         if [[ "$(get_step CONF_SINGBOX)" == "1" ]]; then
             # 配置过的机器非交互，仅末尾一次按回车；失败不中断整个级联
             do_conf_singbox && log_info "已重建: Sing-Box config" \
-                || log_warn "Sing-Box 重建失败，请手动运行主菜单 12"
+                || log_warn "Sing-Box 重建失败，请手动运行「协议服务 → Sing-Box → 配置」"
         else
-            manual+=("Sing-Box（主菜单 12 配置，或 g 重新配置）")
+            manual+=("Sing-Box（「协议服务 → Sing-Box → 配置」，或重新配置）")
         fi
     fi
     if (( do_naive )); then
         if [[ "$(get_step CONF_NAIVE)" == "1" ]]; then
             # 配置过的机器非交互，仅末尾一次按回车；失败不中断整个级联
             do_conf_naive && log_info "已重建: NaiveProxy config" \
-                || log_warn "NaiveProxy 重建失败，请手动运行主菜单 14"
+                || log_warn "NaiveProxy 重建失败，请手动运行「协议服务 → NaiveProxy → 配置」"
         else
-            manual+=("NaiveProxy（主菜单 14 配置，或 i 重新配置）")
+            manual+=("NaiveProxy（「协议服务 → NaiveProxy → 配置」，或重新配置）")
         fi
     fi
     if (( do_hyst )); then
@@ -1148,14 +1153,14 @@ regen_after_domain_change() {
             && _regen_hysteria2_cert; then
             log_info "已重建: Hysteria2 证书并重启服务"
         else
-            manual+=("Hysteria2（主菜单 13 配置，或 h 重新配置）")
+            manual+=("Hysteria2（「协议服务 → Hysteria2 → 配置」，或重新配置）")
         fi
     fi
 
     # 2) Nginx 全量重建（含 SNI map / servers / 伪装 webroot）；失败不中断整个级联
     if [[ "$(get_step CONF_NGINX)" == "1" ]] || command -v nginx &>/dev/null; then
         do_conf_nginx && log_info "已重建: Nginx 配置并 reload" \
-            || log_warn "Nginx 重建失败，请手动运行主菜单 10"
+            || log_warn "Nginx 重建失败，请手动运行「协议服务 → Nginx → 配置」"
     else
         log_warn "Nginx 未配置，跳过 nginx 全量重建"
     fi
@@ -1168,9 +1173,9 @@ regen_after_domain_change() {
         load_module unbound
         if declare -F refresh_unbound_generated_config >/dev/null; then
             refresh_unbound_generated_config && log_info "已重建: Unbound 自有域名解析" \
-                || log_warn "Unbound 刷新失败，请手动运行主菜单 3 → 4（仅刷新域名配置）"
+                || log_warn "Unbound 刷新失败，请手动运行「系统准备 → Unbound → 仅刷新域名配置」"
         else
-            manual+=("Unbound（主菜单 3 → 4 仅刷新域名配置）")
+            manual+=("Unbound（「系统准备 → Unbound → 仅刷新域名配置」）")
         fi
     fi
 
@@ -1179,7 +1184,7 @@ regen_after_domain_change() {
     if [[ "$(get_step CONF_XRAY)" == "1" || "$(get_step CONF_SINGBOX)" == "1" || \
           "$(get_step CONF_HYSTERIA2)" == "1" || "$(get_step CONF_NAIVE)" == "1" ]]; then
         do_client && log_info "已重建: 客户端订阅" \
-            || log_warn "客户端订阅重建失败，请手动运行主菜单 a"
+            || log_warn "客户端订阅重建失败，请手动运行「客户端订阅 → 生成客户端链接」"
     else
         log_warn "无任何协议已配置，跳过客户端订阅重建"
     fi
@@ -1212,7 +1217,7 @@ _regen_xray_from_state() {
     fi
     if (( ${#_missing[@]} > 0 )); then
         log_warn "Xray state 缺关键字段: ${_missing[*]}，已跳过自动重建（避免误轮换凭据）"
-        log_warn "请手动运行主菜单 x（重新配置 Xray）补全后重建"
+        log_warn "请手动运行「协议服务 → Xray → 重新配置」补全后重建"
         return 1
     fi
 
@@ -1303,7 +1308,7 @@ _domain_state_inconsistent_warn() {
     [[ -n "$_DOMAIN_STATE_WARNED" ]] && return 0
     _DOMAIN_STATE_WARNED=1
     log_warn "state 与派生不一致：$1 为空，但 $2=$3 有值"
-    log_warn "  本次仅在内存里按 PRIMARY 兜底，**未写 state**；请到主菜单 5→1（或 5→3）重跑以重建派生"
+    log_warn "  本次仅在内存里按 PRIMARY 兜底，**未写 state**；请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重跑以重建派生"
 }
 
 load_domain_state() {
@@ -1321,7 +1326,7 @@ load_domain_state() {
     REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
     # 规则 1（2026-10-02）：本函数是 nginx/xray/client 的**公共读路径 → 只读**。
     # state 半损（*_DOMAIN 空、DOMAIN_PRIMARY_* 有值）时只把 PRIMARY 值兜到内存，
-    # **不写 state**；唯一合规写入点是主菜单 5 的子选项 1/3。若在此写回，会把 5→1
+    # **不写 state**；唯一合规写入点是「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」。若在此写回，会把「域名与证书 → 申请证书/配置表 → 配置域名表」
     # 「清空某行 → 摘标签 → rebuild 清 PRIMARY」的删除结果又填回来。
     if [[ -z "${REALITY_DOMAIN:-}" ]]; then
         local _primary_reality
@@ -1419,7 +1424,7 @@ load_module() {
             source "$cached_path"
         else
             if [[ -f "$cached_path" ]]; then
-                log_warn "下载 ${module}.sh 失败，使用缓存（可能过期；若随后出错请重跑并选择 s 同步）"
+                log_warn "下载 ${module}.sh 失败，使用缓存（可能过期；若随后出错请重跑并选择「维护 → 同步模块」）"
                 source "$cached_path"
             else
                 log_error "下载 ${module}.sh 失败且无缓存可用，无法继续"
@@ -1602,13 +1607,13 @@ _sync_cert_state() {
 
     $cert_ok || return 0
 
-    # 规则 1（2026-10-02）：域名分配只能由主菜单 5 的子选项 1/3 写。
+    # 规则 1（2026-10-02）：域名分配只能由「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」写。
     # 这里曾把 domain_map.conf 的四个值 + 三份域名清单写回 state（= 启动自愈）；
-    # 现在只做**只读兜底**（函数末尾的赋内存），并提示去 5→1，不再写域名分配族。
+    # 现在只做**只读兜底**（函数末尾的赋内存），并提示去「域名与证书 → 申请证书/配置表 → 配置域名表」，不再写域名分配族。
     # ⚠️ INST_CERT=1 不属于域名分配族，保留写入（否则每次启动都会重复走证书流程）。
     if [[ -n "${xhttp}${grpc}${reality}${anytls}" ]]; then
         log_warn "state 缺域名分配（domain_map.conf 里有: ${xhttp:-}${grpc:+ $grpc}${reality:+ $reality}${anytls:+ $anytls}）"
-        log_warn "  已只读兜底到内存，**未写 state**；请到主菜单 5→1（或 5→3）按配置表重建"
+        log_warn "  已只读兜底到内存，**未写 state**；请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）按配置表重建"
     fi
     log_info "已自动同步证书状态（检测到有效的 Let's Encrypt 证书）"
 
@@ -1616,6 +1621,54 @@ _sync_cert_state() {
     [[ -n "$grpc"    ]] && GRPC_DOMAIN="$grpc"
     [[ -n "$reality" ]] && REALITY_DOMAIN="$reality"
     [[ -n "$anytls"  ]] && ANYTLS_DOMAIN="$anytls"
+}
+
+# 把 state 文件里的标量键加载成内存变量（init_state 启动时与每个菜单动作的
+# 子 shell 开头各跑一次；save_state 只写文件不改变量，靠这里防内存过期）。
+_load_state_vars() {
+    OS_ID=$(get_state "OS_ID")
+    OS_NAME=$(get_state "OS_NAME")
+    PKG_MANAGER=$(get_state "PKG_MANAGER")
+    # shellcheck disable=SC2034
+    KERNEL_UPGRADED=$(get_state "KERNEL_UPGRADED")
+    HW_CPU_CORES=$(get_state "HW_CPU_CORES")
+    HW_MEM_GB=$(get_state "HW_MEM_GB")
+    HW_BANDWIDTH=$(get_state "HW_BANDWIDTH")
+    HW_DUAL_STACK=$(get_state "HW_DUAL_STACK")
+    HW_DISK_TYPE=$(get_state "HW_DISK_TYPE")
+    HW_REGION=$(get_state "HW_REGION")
+    UNBOUND_SERVICE_NAME=$(get_state "UNBOUND_SERVICE_NAME")
+    XHTTP_DOMAIN=$(get_state "XHTTP_DOMAIN")
+    GRPC_DOMAIN=$(get_state "GRPC_DOMAIN")
+    REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
+    ANYTLS_DOMAIN=$(get_state "ANYTLS_DOMAIN")
+    HYSTERIA2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
+    NAIVE_DOMAIN=$(get_state "NAIVE_DOMAIN")
+    XHTTP_PATH=$(get_state "XHTTP_PATH")
+    GRPC_SERVICE_NAME=$(get_state "GRPC_SERVICE_NAME")
+    XRAY_UUID=$(get_state "XRAY_UUID")
+    XRAY_PUBLIC_KEY=$(get_state "XRAY_PUBLIC_KEY")
+    SINGBOX_PASSWORD=$(get_state "SINGBOX_PASSWORD")
+    XRAY_PADDING=$(get_state "XRAY_PADDING")
+    XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI")
+    XHTTP_REALITY_DOMAIN=$(get_state "XHTTP_REALITY_DOMAIN")
+
+    # ── BUG FIX：恢复 REALITY_SERVER_NAMES 数组 ──────────────
+    # 原代码只保存了 REALITY_SNI（第一个元素），导致 do_conf_nginx
+    # 调用 generate_sni_map 时数组为空，stream map 缺失公共域名路由。
+    local _reality_sn_str
+    _reality_sn_str=$(get_state "REALITY_SERVER_NAMES")
+    REALITY_SERVER_NAMES=()
+    if [[ -n "$_reality_sn_str" ]]; then
+        read -ra REALITY_SERVER_NAMES <<< "$_reality_sn_str"
+    fi
+
+    WGCF_PRIVATE_KEY=$(get_state "WGCF_PRIVATE_KEY")
+    WGCF_PEER_PUBKEY=$(get_state "WGCF_PEER_PUBKEY")
+    WGCF_ADDRESS=$(get_state "WGCF_ADDRESS")
+    WGCF_ENDPOINT=$(get_state "WGCF_ENDPOINT")
+    WGCF_ENDPOINT_HOST=$(get_state "WGCF_ENDPOINT_HOST")
+    WGCF_ENDPOINT_PORT=$(get_state "WGCF_ENDPOINT_PORT")
 }
 
 init_state() {
@@ -1699,57 +1752,15 @@ ENV
         log_info "状态文件已创建: $STATE_FILE"
     fi
 
-    OS_ID=$(get_state "OS_ID")
-    OS_NAME=$(get_state "OS_NAME")
-    PKG_MANAGER=$(get_state "PKG_MANAGER")
-    # shellcheck disable=SC2034
-    KERNEL_UPGRADED=$(get_state "KERNEL_UPGRADED")
-    HW_CPU_CORES=$(get_state "HW_CPU_CORES")
-    HW_MEM_GB=$(get_state "HW_MEM_GB")
-    HW_BANDWIDTH=$(get_state "HW_BANDWIDTH")
-    HW_DUAL_STACK=$(get_state "HW_DUAL_STACK")
-    HW_DISK_TYPE=$(get_state "HW_DISK_TYPE")
-    HW_REGION=$(get_state "HW_REGION")
-    UNBOUND_SERVICE_NAME=$(get_state "UNBOUND_SERVICE_NAME")
-    XHTTP_DOMAIN=$(get_state "XHTTP_DOMAIN")
-    GRPC_DOMAIN=$(get_state "GRPC_DOMAIN")
-    REALITY_DOMAIN=$(get_state "REALITY_DOMAIN")
-    ANYTLS_DOMAIN=$(get_state "ANYTLS_DOMAIN")
-    HYSTERIA2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
-    NAIVE_DOMAIN=$(get_state "NAIVE_DOMAIN")
-    XHTTP_PATH=$(get_state "XHTTP_PATH")
-    GRPC_SERVICE_NAME=$(get_state "GRPC_SERVICE_NAME")
-    XRAY_UUID=$(get_state "XRAY_UUID")
-    XRAY_PUBLIC_KEY=$(get_state "XRAY_PUBLIC_KEY")
-    SINGBOX_PASSWORD=$(get_state "SINGBOX_PASSWORD")
-    XRAY_PADDING=$(get_state "XRAY_PADDING")
-    XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI")
-    XHTTP_REALITY_DOMAIN=$(get_state "XHTTP_REALITY_DOMAIN")
-
-    # ── BUG FIX：恢复 REALITY_SERVER_NAMES 数组 ──────────────
-    # 原代码只保存了 REALITY_SNI（第一个元素），导致 do_conf_nginx
-    # 调用 generate_sni_map 时数组为空，stream map 缺失公共域名路由。
-    local _reality_sn_str
-    _reality_sn_str=$(get_state "REALITY_SERVER_NAMES")
-    REALITY_SERVER_NAMES=()
-    if [[ -n "$_reality_sn_str" ]]; then
-        read -ra REALITY_SERVER_NAMES <<< "$_reality_sn_str"
-    fi
-
-    WGCF_PRIVATE_KEY=$(get_state "WGCF_PRIVATE_KEY")
-    WGCF_PEER_PUBKEY=$(get_state "WGCF_PEER_PUBKEY")
-    WGCF_ADDRESS=$(get_state "WGCF_ADDRESS")
-    WGCF_ENDPOINT=$(get_state "WGCF_ENDPOINT")
-    WGCF_ENDPOINT_HOST=$(get_state "WGCF_ENDPOINT_HOST")
-    WGCF_ENDPOINT_PORT=$(get_state "WGCF_ENDPOINT_PORT")
+    _load_state_vars
 
     _sync_inst_state
 
     # ── 旧格式 state 检测（规则 1：本路径**只读** —— 不迁移、不写任何域名分配）──
-    # 协议标签 v1→v2 迁移只随 rebuild_protocol_domains（主菜单 5 的子选项 1/3）跑；
-    # 旧机器升级后手动进一次 5→1 重建即可（表在磁盘上，不会丢）。
+    # 协议标签 v1→v2 迁移只随 rebuild_protocol_domains（「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」）跑；
+    # 旧机器升级后手动进一次「域名与证书 → 申请证书/配置表 → 配置域名表」重建即可（表在磁盘上，不会丢）。
     # 守卫：仅当 DOMAIN_REGISTRY 为空 **且** 任一 *_DOMAIN 标量键非空时才告警 ——
-    # 菜单 u 全清之后标量键也为空，不得误报。
+    # 「维护 → 卸载/清理」全清之后标量键也为空，不得误报。
     if [[ -z "$(get_state "DOMAIN_REGISTRY")" ]]; then
         local _any_scalar=""
         for _k in XHTTP_DOMAIN GRPC_DOMAIN REALITY_DOMAIN XHTTP_REALITY_DOMAIN \
@@ -1758,7 +1769,7 @@ ENV
         done
         if [[ -n "$_any_scalar" ]]; then
             log_warn "检测到旧格式 state：无 DOMAIN_REGISTRY，但 ${_any_scalar} 非空"
-            log_warn "  本流程**不迁移、不写任何域名分配**（规则 1）。请到主菜单 5→1 重跑一次："
+            log_warn "  本流程**不迁移、不写任何域名分配**（规则 1）。请到「域名与证书 → 申请证书/配置表 → 配置域名表」重跑一次："
             log_warn "  表内容会被重新注册为注册表并派生各槽域名（表在磁盘上，不会丢）"
         fi
     fi
@@ -1883,8 +1894,35 @@ show_status() {
     done
     local total_modules=${#ALL_MODULES[@]}
 
+    if [[ "${1:-}" == "summary" ]]; then
+        local _inst_ok=0 _conf_ok=0 _bad="" _pair _name _val
+        for _pair in "Kernel:${s_kernel}" "System:${s_system}" "Unbound:${s_unbound}" \
+                     "Nginx:${s_nginx}" "Cert:${s_cert}" "Xray:${s_xray}" \
+                     "Sing-Box:${s_singbox}" "Hysteria2:${s_hysteria2}" \
+                     "NaiveProxy:${s_naive}" "WARP:${s_warp}"; do
+            _name="${_pair%%:*}"; _val="${_pair##*:}"
+            if [[ "$_val" == "OK" ]]; then _inst_ok=$((_inst_ok+1));
+            else _bad+=" ${_name} ✗"; fi
+        done
+        for _pair in "Nginx配置:${c_nginx}" "Xray配置:${c_xray}" "Sing-Box配置:${c_singbox}" \
+                     "Hysteria2配置:${c_hysteria2}" "NaiveProxy配置:${c_naive}" "WARP配置:${c_warp}"; do
+            _name="${_pair%%:*}"; _val="${_pair##*:}"
+            if [[ "$_val" == "OK" ]]; then _conf_ok=$((_conf_ok+1));
+            else _bad+=" ${_name} ✗"; fi
+        done
+        if [[ "$(get_state "CREDENTIAL_RESET_INCOMPLETE" "0")" == "1" ]]; then
+            echo -e "  ${RED}⚠ 凭据重置未完成：请先重新执行「客户端订阅 → 重置全部凭据」${NC}"
+        fi
+        echo -e "  ${WHITE}组件 ${_inst_ok}/10 OK · 配置 ${_conf_ok}/6 OK · 模块缓存 ${cached_count}/${total_modules} · REGION ${HW_REGION:-eu}${NC}${RED}${_bad}${NC}"
+        return 0
+    fi
+
     echo ""
     echo -e "${BLUE}================ 当前状态 ================${NC}"
+    if [[ "$(get_state "CREDENTIAL_RESET_INCOMPLETE" "0")" == "1" ]]; then
+        echo -e "  ${RED}⚠ 凭据重置未完成：请先重新执行「客户端订阅 → 重置全部凭据」${NC}"
+        echo ""
+    fi
     echo "  [安装]"
     printf "    %-20s %s\n" "Kernel"   "${s_kernel}"
     printf "    %-20s %s\n" "System"   "${s_system}"
@@ -1932,7 +1970,7 @@ show_status() {
     fi
 
     echo ""
-    echo "  [模块缓存]  ${cached_count}/${total_modules} 个已缓存到本地（选 s 可同步更新）"
+    echo "  [模块缓存]  ${cached_count}/${total_modules} 个已缓存到本地（「维护 → 同步模块」可同步更新）"
 
     echo -e "${BLUE}==========================================${NC}"
     echo ""
@@ -2111,15 +2149,21 @@ _ensure_wgcf() {
 
 done_return() {
     echo ""
-    read -rp "按回车返回主菜单..." _ || true
+    read -rp "按回车继续..." _ || true
 }
 
 run_menu_action() {
     local name="$1"
     shift
-    "$@" || {
-        log_warn "${name} 执行失败或中断，已返回主菜单"
-        sleep 1
+    # 子 shell 隔离：模块内 exit 1 只结束本动作、菜单存活（失败传播不靠
+    # 调用方逐处 || return）。子 shell 开头重载 state 变量，因为 save_state
+    # 只写文件，父进程内存变量可能是上一个动作之前的旧值。
+    # 父进程先跑一次 load_domain_state：不一致告警靠 _DOMAIN_STATE_WARNED
+    # 进程级去重，子 shell 继承该标记后不会每个动作重复告警。
+    load_domain_state || true
+    ( _load_state_vars; load_domain_state; "$@" ) || {
+        log_warn "${name} 执行失败或中断（上方为错误输出）"
+        read -rp "按回车返回菜单..." _pause || true
     }
 }
 
@@ -2170,7 +2214,7 @@ do_inst_unbound() {
     UNBOUND_SERVICE_NAME=$(get_state "UNBOUND_SERVICE_NAME")
 
     if [[ -z "$(get_state "ALL_DOMAINS")" ]]; then
-        log_info "提示：尚未申请证书，域名解析配置将在步骤 5 完成后自动更新"
+        log_info "提示：尚未申请证书，域名解析配置将在「域名与证书 → 申请证书/配置表」完成后自动更新"
     fi
 
     run_unbound
@@ -2212,10 +2256,13 @@ do_inst_nginx() {
 do_inst_cert() {
     load_os_info
     load_module cert
-    run_cert
+    if ! run_cert; then
+        log_warn "证书/配置表流程未完成，未记为已完成（INST_CERT 未写入）"
+        return 1
+    fi
 
-    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由主菜单 5 的
-    # 子选项 1/3 写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
+    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
+    # 的「配置域名表」/「刷新/修复域名协议分配」写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
     save_state "CDN_DOMAINS"    "${CDN_DOMAINS[*]:-}"
     save_state "DIRECT_DOMAINS" "${DIRECT_DOMAINS[*]:-}"
@@ -2253,7 +2300,7 @@ do_inst_xray() {
     install_xray
     save_state "INST_XRAY" "1"
 
-    log_info "Xray 安装完成，请继续执行步骤 11"
+    log_info "Xray 安装完成，请继续执行「协议服务 → Xray → 配置」"
     done_return
 }
 
@@ -2277,7 +2324,7 @@ do_inst_singbox() {
     install_singbox
     save_state "INST_SINGBOX" "1"
 
-    log_info "Sing-Box 安装完成，请继续执行步骤 12"
+    log_info "Sing-Box 安装完成，请继续执行「协议服务 → Sing-Box → 配置」"
     done_return
 }
 
@@ -2340,20 +2387,27 @@ do_inst_mosdns() {
     # 入口要写进 nginx.conf 的 SNI map，没有 Nginx 配了也白配。
     if ! command -v nginx &>/dev/null; then
         log_warn "未检测到 Nginx，DoH 入口无法生效（mosdns-x 本体仍会安装并启动）"
-        log_warn "  先完成步骤 4（安装 Nginx）与步骤 5（申请 SSL 证书）再回来配入口"
+        log_warn "  先完成「协议服务 → Nginx → 安装」与「域名与证书 → 申请证书/配置表」再回来配入口"
     fi
     if [[ -z "$(get_state 'DOMAIN_REGISTRY' '')" ]]; then
         log_warn "配置表里还没有已注册域名，DoH 入口需要证书 + 一个 443 SNI 空闲的域"
     fi
 
-    run_mosdns
-    save_state "INST_MOSDNS" "1"
+    if run_mosdns; then
+        save_state "INST_MOSDNS" "1"
+    elif mosdns_installed; then
+        save_state "INST_MOSDNS" "1"
+        log_warn "mosdns-x 已安装，但自检或 DoH 入口未完成，可再进本项补配"
+    else
+        log_error "mosdns-x 安装失败（未记为已安装）"
+        return 1
+    fi
     done_return
 }
 
 do_conf_nginx() {
     if [[ "$(get_step INST_NGINX)" != "1" ]] && ! command -v nginx &>/dev/null; then
-        log_warn "请先完成步骤 4（安装 Nginx）"
+        log_warn "请先完成「协议服务 → Nginx → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2366,7 +2420,7 @@ do_conf_nginx() {
     find /etc/letsencrypt/live -name 'fullchain.pem' -quit 2>/dev/null | grep -q . && cert_ready=true
 
     if ! $cert_ready; then
-        log_warn "未检测到有效 SSL 证书，请先完成步骤 5（申请 SSL 证书）"
+        log_warn "未检测到有效 SSL 证书，请先完成「域名与证书 → 申请证书/配置表」"
         done_return
         return
     fi
@@ -2402,12 +2456,12 @@ do_conf_nginx() {
         [[ -z "${XHTTP_DOMAIN:-}" ]] && log_warn "  XHTTP_DOMAIN 为空"
         [[ -z "${GRPC_DOMAIN:-}"  ]] && log_warn "  GRPC_DOMAIN  为空"
         # 规则 1：本路径**只读派生**（算到内存、只告警一次、不写 state）。
-        # 持久化/修复派生只能由主菜单 5 的子选项 1/3 做。
+        # 持久化/修复派生只能由「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」做。
         _domain_state_readonly_refresh
         # 修复后复查：若仍为空说明 DOMAIN_REGISTRY 本身未初始化
         if [[ ${#CDN_DOMAINS[@]} -gt 0 && -z "${XHTTP_DOMAIN:-}" ]]; then
             log_error "自动修复失败：CDN_DOMAINS 非空但 XHTTP_DOMAIN 仍为空。"
-            log_warn  "请到主菜单 5→1（配置域名表）重跑一次以按表重建派生"
+            log_warn  "请到「域名与证书 → 申请证书/配置表 → 配置域名表」重跑一次以按表重建派生"
             done_return
             return
         fi
@@ -2473,7 +2527,7 @@ refresh_nginx_after_xray() {
 
 do_conf_xray() {
     if [[ "$(get_step INST_XRAY)" != "1" ]] && ! command -v xray &>/dev/null; then
-        log_warn "请先完成步骤 6（安装 Xray）"
+        log_warn "请先完成「协议服务 → Xray → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2482,7 +2536,7 @@ do_conf_xray() {
     fi
 
     if [[ "$(get_step CONF_NGINX)" != "1" ]] && ! command -v nginx &>/dev/null; then
-        log_warn "建议先完成步骤 10（配置 Nginx）"
+        log_warn "建议先完成「协议服务 → Nginx → 配置」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2540,7 +2594,7 @@ do_conf_xray() {
     save_state "REALITY_DEST"          "${REALITY_DEST:-}"
     save_state "REALITY_SNI"           "${REALITY_SERVER_NAMES[0]:-}"
     save_state "XHTTP_REALITY_SNI"     "${XHTTP_REALITY_SNI:-}"
-    # 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" —— *_DOMAIN 是配置表派生值，只有 5 链能写
+    # 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" —— *_DOMAIN 是配置表派生值，只有配置表流程能写
     # ── BUG FIX：保存完整 serverNames 数组供 nginx 生成 SNI map 使用 ──
     save_state "REALITY_SERVER_NAMES"  "${REALITY_SERVER_NAMES[*]:-}"
     save_state "REALITY_SHORT_ID"      "${REALITY_SHORT_IDS[0]:-}"
@@ -2555,7 +2609,7 @@ do_conf_xray() {
 
 do_conf_singbox() {
     if [[ "$(get_step INST_SINGBOX)" != "1" ]] && ! command -v sing-box &>/dev/null; then
-        log_warn "请先完成步骤 7（安装 Sing-Box）"
+        log_warn "请先完成「协议服务 → Sing-Box → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2564,13 +2618,13 @@ do_conf_singbox() {
     fi
 
     if [[ "$(get_step INST_CERT)" != "1" ]]; then
-        log_warn "建议先完成步骤 5（申请 SSL 证书）"
+        log_warn "建议先完成「域名与证书 → 申请证书/配置表」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
 
     if [[ "$(get_step CONF_NGINX)" != "1" ]]; then
-        log_info "提示：Nginx 尚未配置（步骤 10），443 SNI 分流暂不可用；"
+        log_info "提示：Nginx 尚未配置（「协议服务 → Nginx → 配置」），443 SNI 分流暂不可用；"
         log_info "      Sing-Box 本身可正常启动，待 Nginx 配置完成后流量即自动接通。"
     fi
 
@@ -2614,13 +2668,13 @@ _rebuild_subscription_if_exists() {
     if run_client; then
         log_info "客户端订阅已同步重建"
     else
-        log_warn "订阅重建失败，请手动运行主菜单 a 生成客户端链接"
+        log_warn "订阅重建失败，请手动运行「客户端订阅 → 生成客户端链接」"
     fi
 }
 
 do_conf_hysteria2() {
     if [[ "$(get_step INST_HYSTERIA2)" != "1" ]] && ! command -v hysteria &>/dev/null; then
-        log_warn "请先完成步骤 8（安装 Hysteria2）"
+        log_warn "请先完成「协议服务 → Hysteria2 → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2629,7 +2683,7 @@ do_conf_hysteria2() {
     fi
 
     if [[ "$(get_step INST_CERT)" != "1" ]]; then
-        log_warn "建议先完成步骤 5（申请 SSL 证书）"
+        log_warn "建议先完成「域名与证书 → 申请证书/配置表」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2643,7 +2697,11 @@ do_conf_hysteria2() {
     fi
 
     load_module hysteria2
-    configure_hysteria2
+    if ! configure_hysteria2; then
+        log_error "Hysteria2 配置失败"
+        done_return
+        return
+    fi
 
     save_state "CONF_HYSTERIA2" "1"
 
@@ -2656,7 +2714,7 @@ do_conf_hysteria2() {
 
 do_set_hysteria2_limits() {
     if [[ "$(get_step INST_HYSTERIA2)" != "1" ]] && ! command -v hysteria &>/dev/null; then
-        log_warn "请先完成步骤 8（安装 Hysteria2）"
+        log_warn "请先完成「协议服务 → Hysteria2 → 安装」"
         return
     fi
     load_module hysteria2
@@ -2694,7 +2752,7 @@ do_reconf_hysteria2() {
 
 do_conf_naive() {
     if [[ "$(get_step INST_NAIVE)" != "1" ]] && ! command -v caddy-naive &>/dev/null; then
-        log_warn "请先完成步骤 9（安装 NaiveProxy）"
+        log_warn "请先完成「协议服务 → NaiveProxy → 安装」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2703,7 +2761,7 @@ do_conf_naive() {
     fi
 
     if [[ "$(get_step INST_CERT)" != "1" ]]; then
-        log_warn "建议先完成步骤 5（申请 SSL 证书）"
+        log_warn "建议先完成「域名与证书 → 申请证书/配置表」"
         read -rp "是否继续？[y/N]: " c
         [[ "${c,,}" != "y" ]] && return
     fi
@@ -2761,7 +2819,7 @@ do_client() {
     load_module sync
     sync_before_client_links
     load_module client
-    run_client
+    run_client || { done_return; return 1; }
     done_return
 }
 
@@ -2797,7 +2855,7 @@ _new_subscription_path() {
     sub_name=$(printf '%s' "${machine_name:-server}" | tr -c 'A-Za-z0-9._-' '-')
     sub_name="${sub_name:-server}"
     new_path="/sub-${sub_name}-$(tr -d '-' < /proc/sys/kernel/random/uuid)"
-    save_state "SUBSCRIPTION_PATH" "${new_path}"
+    save_state "SUBSCRIPTION_PATH" "${new_path}" || return 1
     log_info "已生成新订阅路径: ${new_path}"
 }
 
@@ -2881,6 +2939,17 @@ _restore_xray_after_nginx_sync_failure() {
     save_state "REALITY_SHORT_ID" "${RESET_OLD_REALITY_SHORT_ID:-}"
     [[ -n "${RESET_OLD_XHTTP_PATH:-}" ]] && save_state "XHTTP_PATH" "${RESET_OLD_XHTTP_PATH}"
     systemctl restart xray.service 2>/dev/null || true
+}
+
+# 凭据重置中途失败：标记 state 并醒目警告。子 shell 隔离后菜单不再退出，
+# 靠标记在状态栏持续提示，直到一次完整重置成功才清除。
+_credential_reset_incomplete_warn() {
+    save_state "CREDENTIAL_RESET_INCOMPLETE" "1" || true
+    log_error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    log_error "凭据已部分轮换，重置未完成！"
+    log_error "请先重新执行「客户端订阅 → 重置全部凭据」，成功后再生成订阅；"
+    log_error "在此之前不要分发新链接，旧订阅与服务端可能不一致。"
+    log_error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 }
 
 _rotate_xray_credentials() {
@@ -2976,13 +3045,13 @@ PY
     then
         rm -f "$tmp"
         log_error "Xray 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
 
     if ! xray run -test -config "$tmp"; then
         rm -f "$tmp"
         log_error "Xray 配置验证失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
@@ -2996,7 +3065,7 @@ PY
     RESET_OLD_REALITY_SHORT_ID=$(get_state "REALITY_SHORT_ID" "")
     RESET_OLD_XHTTP_PATH=$(get_state "XHTTP_PATH" "")
     RESET_XRAY_BACKUP="$backup"
-    _restart_rotated_service "xray.service" "$backup" "$config" "1" || exit 1
+    _restart_rotated_service "xray.service" "$backup" "$config" "1" || { _credential_reset_incomplete_warn; exit 1; }
     # 关键：必须同步回 shell 内存变量，不能只 save_state 写文件。
     # 后续同一次运行里的 _sync_nginx_after_credential_reset → generate_servers_conf
     # 直接内插 ${XHTTP_PATH}（nginx.sh 不重读 state）；若内存变量仍是旧值，
@@ -3062,18 +3131,18 @@ PY
     then
         rm -f "$tmp"
         log_error "Sing-Box 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
 
     if command -v sing-box &>/dev/null && ! sing-box check -c "$tmp"; then
         rm -f "$tmp"
         log_error "Sing-Box 配置验证失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
 
-    _restart_rotated_service "sing-box.service" "$backup" "$config" || exit 1
+    _restart_rotated_service "sing-box.service" "$backup" "$config" || { _credential_reset_incomplete_warn; exit 1; }
     save_state "SINGBOX_PASSWORD" "${new_password}"
     log_info "Sing-Box AnyTLS 密码已轮换"
 }
@@ -3108,12 +3177,12 @@ PY
     then
         rm -f "$tmp"
         log_error "Hysteria2 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
 
-    _restart_rotated_service "hysteria-server.service" "$backup" "$config" || exit 1
+    _restart_rotated_service "hysteria-server.service" "$backup" "$config" || { _credential_reset_incomplete_warn; exit 1; }
     save_state "HYSTERIA2_PASSWORD" "${new_password}"
     # 上面的正则替换了 config.yaml 里全部 password: 行（认证 + obfs），
     # 所以混淆密码也被轮换成新密码，state 必须跟上，否则订阅仍用旧混淆密码。
@@ -3165,18 +3234,18 @@ PY
     then
         rm -f "$tmp"
         log_error "NaiveProxy 配置字段匹配失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
 
     if command -v caddy-naive &>/dev/null && ! caddy-naive validate --config "$tmp" >/dev/null 2>&1; then
         rm -f "$tmp"
         log_error "NaiveProxy 配置验证失败，已停止安全重置"
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     fi
     cp -p "$config" "$backup"
     mv -f "$tmp" "$config"
 
-    _restart_rotated_service "caddy-naive.service" "$backup" "$config" || exit 1
+    _restart_rotated_service "caddy-naive.service" "$backup" "$config" || { _credential_reset_incomplete_warn; exit 1; }
     save_state "NAIVE_USER" "${new_user}"
     save_state "NAIVE_PASS" "${new_password}"
     save_state "NAIVE_PROBE_LINK" "${new_probe}"
@@ -3188,19 +3257,21 @@ do_reset_client_credentials() {
     read -rp "确认继续？[y/N]: " c
     [[ "${c,,}" != "y" ]] && return
 
+    save_state "CREDENTIAL_RESET_INCOMPLETE" "1"
     _rotate_xray_credentials
     _sync_nginx_after_credential_reset || {
         _restore_xray_after_nginx_sync_failure
-        exit 1
+        _credential_reset_incomplete_warn; exit 1
     }
     rm -f "${RESET_XRAY_BACKUP:-}"
     RESET_XRAY_BACKUP=""
     _rotate_singbox_credentials
     _rotate_hysteria2_credentials
     _rotate_naive_credentials
-    _new_subscription_path
+    _new_subscription_path || { _credential_reset_incomplete_warn; return 1; }
 
-    do_client
+    do_client || { _credential_reset_incomplete_warn; return 1; }
+    save_state "CREDENTIAL_RESET_INCOMPLETE" "0"
 }
 
 do_warp() {
@@ -3629,9 +3700,9 @@ upgrade_compiled_component() {
                 # 1 核机器不在后台自动编译：这里跑在 screen/nohup 后台任务里，
                 # read 拿不到输入（screen 里看不见、nohup 下直接失败，set -e
                 # 还会让整个任务 FAILED）。直接跳过，如确需编译请在前台
-                # 用主菜单 9（安装 NaiveProxy）重新安装。
+                # 用「协议服务 → NaiveProxy → 安装」重新安装。
                 log_warn "预编译包不可用，1 核机器不在后台自动编译 Caddy+forwardproxy"
-                log_warn "如确需编译，请在前台运行主菜单 9（安装 NaiveProxy）"
+                log_warn "如确需编译，请在前台运行「协议服务 → NaiveProxy → 安装」"
                 log_info "已跳过 NaiveProxy 升级（当前版本保持不变）"
                 save_state "INST_NAIVE" "1"
                 return 0
@@ -3890,10 +3961,10 @@ manage_auto_upgrade_menu() {
         echo "  2. 关闭自动升级"
         echo "  3. 修改检查间隔"
         echo "  4. 查看最近一次自动升级日志"
-        echo "  q. 返回"
+        echo -e "  ${WHITE}q. 返回${NC}"
         echo ""
         local choice
-        read -rp "  请选择: " choice
+        read -rp "  请选择: " choice || return
         echo ""
         case "$choice" in
             1)
@@ -3981,7 +4052,7 @@ upgrade_job_initial_feedback() {
     echo ""
     echo "  实时跟踪: tail -f ${log_file}"
     echo "  快速查询: cat ${status_file}"
-    echo "  菜单跟踪: 主菜单 → v → t（实时跟踪，Ctrl+C 仅退出查看）"
+    echo "  菜单跟踪: 「升级组件 → t 实时跟踪」（实时跟踪，Ctrl+C 仅退出查看）"
     echo ""
     echo -e "${BLUE}---------------- 当前日志（最后 20 行）----------------${NC}"
     if [[ -f "$log_file" ]]; then
@@ -4103,6 +4174,7 @@ upgrade_menu_line() {
 }
 
 do_upgrade_menu() {
+    local _preset="${1:-}"
     while true; do
         clear
         echo ""
@@ -4119,17 +4191,19 @@ do_upgrade_menu() {
         upgrade_menu_line 4 "Hysteria2"  hysteria2
         upgrade_menu_line 5 "NaiveProxy" naive
         upgrade_menu_line 6 "mosdns-x"   mosdns
-        echo "  7. 全部升级（仅升级有更新的组件）"
-        echo "  l. 查看最近升级状态/日志"
-        echo "  t. 实时跟踪最近一次升级（tail -f）"
-        echo "  a. 自动升级设置（每 N 天检查一次）"
-        echo "  q. 返回主菜单"
+        _menu_print_row 2 "7. 全部升级（仅升级有更新的组件）" "l. 查看最近升级状态/日志" \
+            "t. 实时跟踪最近一次升级（tail -f）" "a. 自动升级设置（每 N 天检查一次）" \
+            "q. 返回上一级"
         echo ""
         echo "  升级会在 screen 或 nohup 后台运行，SSH 断开不影响任务。"
         echo ""
 
         local upgrade_choice component
-        read -rp "  请选择: " upgrade_choice
+        if [[ -n "$_preset" ]]; then
+            upgrade_choice="$_preset"; _preset=""
+        else
+            read -rp "  请选择: " upgrade_choice || return
+        fi
         echo ""
 
         case "$upgrade_choice" in
@@ -4202,65 +4276,81 @@ do_upgrade_menu() {
     done
 }
 
-do_uninstall_menu() {
-    clear
-    echo ""
-    echo -e "${BLUE}================ 清理 / 卸载 ================${NC}"
-    echo "  1. 清理 System 优化"
-    echo "  2. 清理 Unbound"
-    echo "  3. 清理 Nginx"
-    echo "  4. 清理证书 / Cloudflare 配置"
-    echo "  5. 清理 Xray"
-    echo "  6. 清理 Sing-Box"
-    echo "  7. 清理 Hysteria2"
-    echo "  8. 清理 NaiveProxy"
-    echo "  9. 清理 Cloudflare WARP"
-    echo "  10. 清理全部"
-    echo "  11. 清理 CrowdSec"
-    echo "  12. 清理 nftables 防火墙"
-    echo "  13. 清理 mosdns-x（DoH 后端，含 DoH 入口）"
-    echo "  q. 返回主菜单"
-    echo ""
-    read -rp "  请选择: " cleanup_choice
-    echo ""
-
+# 单组件卸载：二次确认后复用 uninstall 模块的 cleanup_*（协议组件菜单与
+# 维护→卸载子菜单共用同一入口，避免两处行为漂移）。
+_cleanup_component_run() {
     load_module uninstall
+    "$1"
+}
 
-    case "$cleanup_choice" in
-        1) cleanup_system_module ;;
-        2) cleanup_unbound_module ;;
-        3) cleanup_nginx_module ;;
-        4) cleanup_cert_module ;;
-        5) cleanup_xray_module ;;
-        6) cleanup_singbox_module ;;
-        7) cleanup_hysteria2_module ;;
-        8) cleanup_naive_module ;;
-        9) cleanup_warp_module ;;
-       10)
-            read -rp "这会删除本脚本生成的大部分服务、配置和证书，确认继续吗？[y/N]: " confirm_cleanup
-            if [[ "${confirm_cleanup,,}" != "y" ]]; then
-                return
-            fi
-            cleanup_all_modules
-            rm -f "$STATE_FILE"
-            init_state
-            ;;
-       11) cleanup_crowdsec_module ;;
-       12) cleanup_firewall_module ;;
-       13) cleanup_mosdns_module ;;
-        q|Q)
-            ;;
-        *)
-            log_error "无效选择"
-            sleep 1
-            ;;
-    esac
+do_cleanup_component() {
+    local label="$1" func="$2" c
+    read -rp "确认卸载/清理 ${label}？将删除其配置，确认继续吗？[y/N]: " c
+    [[ "${c,,}" != "y" ]] && return 0
+    run_menu_action "卸载 ${label}" _cleanup_component_run "$func"
+    done_return
+}
+
+do_uninstall_menu() {
+    while true; do
+        clear
+        echo ""
+        echo -e "${BLUE}================ 清理 / 卸载 ================${NC}"
+        _menu_print_row 2 "1. 清理 System 优化" "2. 清理 Unbound" "3. 清理 Nginx" \
+            "4. 清理证书 / Cloudflare 配置" "5. 清理 Xray" "6. 清理 Sing-Box" \
+            "7. 清理 Hysteria2" "8. 清理 NaiveProxy" "9. 清理 Cloudflare WARP" \
+            "10. 清理全部" "11. 清理 CrowdSec" "12. 清理 nftables 防火墙" \
+            "13. 清理 mosdns-x（DoH 后端，含 DoH 入口）" "q. 返回上一级"
+        echo ""
+        local cleanup_choice
+        read -rp "  请选择: " cleanup_choice || return
+        echo ""
+
+        case "$cleanup_choice" in
+            1) do_cleanup_component "System 优化" cleanup_system_module ;;
+            2) do_cleanup_component "Unbound" cleanup_unbound_module ;;
+            3) do_cleanup_component "Nginx" cleanup_nginx_module ;;
+            4) do_cleanup_component "证书 / Cloudflare 配置" cleanup_cert_module ;;
+            5) do_cleanup_component "Xray" cleanup_xray_module ;;
+            6) do_cleanup_component "Sing-Box" cleanup_singbox_module ;;
+            7) do_cleanup_component "Hysteria2" cleanup_hysteria2_module ;;
+            8) do_cleanup_component "NaiveProxy" cleanup_naive_module ;;
+            9) do_cleanup_component "Cloudflare WARP" cleanup_warp_module ;;
+           10)
+                local confirm_cleanup
+                read -rp "这会删除本脚本生成的大部分服务、配置和证书，确认继续吗？[y/N]: " confirm_cleanup
+                if [[ "${confirm_cleanup,,}" == "y" ]]; then
+                    load_module uninstall
+                    cleanup_all_modules
+                    rm -f "$STATE_FILE"
+                    init_state
+                    done_return
+                fi
+                ;;
+           11) do_cleanup_component "CrowdSec" cleanup_crowdsec_module ;;
+           12) do_cleanup_component "nftables 防火墙" cleanup_firewall_module ;;
+           13) do_cleanup_component "mosdns-x" cleanup_mosdns_module ;;
+            q|Q) return ;;
+            *)
+                log_error "无效选择"
+                sleep 1
+                ;;
+        esac
+    done
 }
 
 do_cleanup() {
     load_module cleanup
     run_cleanup
     done_return
+}
+
+_full_install_abort() {
+    log_error "$1，全流程中止（已完成的步骤保持原样，修好后可重跑一键安装或单项菜单）"
+    if [[ "${KERNEL_UPGRADED:-0}" == "1" ]]; then
+        log_warn "本次已安装新内核，尚未重启；请稍后手动 reboot 使新内核生效"
+    fi
+    return 1
 }
 
 run_full_install_flow() {
@@ -4292,9 +4382,12 @@ run_full_install_flow() {
     save_state "INST_NGINX" "1"
 
     load_module cert
-    run_cert
-    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由主菜单 5 的
-    # 子选项 1/3 写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
+    if ! run_cert; then
+        _full_install_abort "证书/配置表流程未完成（INST_CERT 未写入）"
+        return 1
+    fi
+    # 规则 1（2026-10-02）：原 4 行把 *_DOMAIN 原样写回 —— 派生值只能由「域名与证书 → 申请证书/配置表」
+    # 的「配置域名表」/「刷新/修复域名协议分配」写（run_cert 内部步骤 7/8 已写过，这里纯冗余）。
     save_state "ALL_DOMAINS"    "${ALL_DOMAINS[*]:-}"
     save_state "CDN_DOMAINS"    "${CDN_DOMAINS[*]:-}"
     save_state "DIRECT_DOMAINS" "${DIRECT_DOMAINS[*]:-}"
@@ -4346,7 +4439,7 @@ run_full_install_flow() {
     generate_xray_params
     # 规则 3 冲突（两 Reality 槽同域名）→ 中止全流程，不写 config.json
     if ! collect_reality_params; then
-        log_error "Reality 伪装参数未就绪（见上方冲突说明），全流程中止"
+        _full_install_abort "Reality 伪装参数未就绪（见上方冲突说明）"
         return 1
     fi
     generate_xray_config
@@ -4414,15 +4507,56 @@ run_full_install_flow() {
 
     sync_refresh_nginx_routes "Sing-Box"
 
+    load_module hysteria2
+    if run_hysteria2; then
+        save_state "INST_HYSTERIA2" "1"
+        save_state "CONF_HYSTERIA2" "1"
+    else
+        log_error "Hysteria2 安装/配置失败，全流程继续其余步骤"
+    fi
+
+    load_module mosdns
+    if mosdns_installed; then
+        log_info "mosdns-x 已安装，跳过（配置保持原样）"
+        save_state "INST_MOSDNS" "1"
+    elif run_mosdns; then
+        save_state "INST_MOSDNS" "1"
+    elif mosdns_installed; then
+        save_state "INST_MOSDNS" "1"
+        log_warn "mosdns-x 已安装，但自检或 DoH 入口未完成，请到「协议服务 → mosdns-x」补配"
+    else
+        log_error "mosdns-x 安装失败，全流程继续其余步骤（未记为已安装）"
+    fi
+
+    local _naive_dom
+    _naive_dom=$(get_state "NAIVE_DOMAIN" "")
+    if [[ -n "$_naive_dom" ]]; then
+        log_warn "NaiveProxy 已分配域名 ${_naive_dom}，但需编译 Caddy，未纳入一键安装；该域的 Naive 暂不可用，需要时走「协议服务 → NaiveProxy → 安装」"
+    else
+        log_info "NaiveProxy 需编译 Caddy，未纳入一键安装；需要时走「协议服务 → NaiveProxy → 安装」"
+    fi
+
     # SELinux 策略收尾：nginx 及全部服务配置已完成，重新发现 nginx 端口并补全标签。
-    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部配置完成后由用户通过菜单 p 手动开）。
+    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部配置完成后由用户通过「系统准备 → SELinux 管理」手动开）。
     load_module system >/dev/null 2>&1 || true
     declare -F setup_selinux_policy >/dev/null 2>&1 && setup_selinux_policy || true
 
     log_info "全流程安装完成"
+
+    if [[ "${KERNEL_UPGRADED:-0}" == "1" ]]; then
+        local _ans=""
+        read -rp "新内核已安装，是否现在重启以启用新内核？[y/N]: " _ans || _ans=""
+        if [[ "${_ans,,}" == "y" ]]; then
+            log_warn "正在重启系统..."
+            reboot
+        else
+            log_info "已跳过重启，请稍后手动执行 reboot 使新内核生效"
+        fi
+    fi
 }
 
 do_full_install() {
+    local FULL_INSTALL=1
     run_full_install_flow
     done_return
 }
@@ -4482,9 +4616,10 @@ do_reconf_nginx() {
 	if [[ "$mismatch" -eq 1 ]]; then
 		log_warn "━━━ 内部端口不一致，Nginx 无法正确转发请求 ━━━"
 		log_warn "需要重新配置 Xray / Sing-Box 以对齐端口，否则相关协议无法工作"
-		log_warn "请从主菜单依次执行："
-		log_warn "  x → 重新配置 Xray"
-		log_warn "  g → 重新配置 Sing-Box（如已安装）"
+		log_warn "请依次执行："
+		log_warn "  「协议服务 → Xray → 重新配置」"
+		log_warn "  「协议服务 → Sing-Box → 重新配置」（如已安装）"
+		done_return
 	fi
 }
 
@@ -4505,7 +4640,7 @@ do_reconf_xray() {
 	save_state "REALITY_DEST"         ""
 	save_state "REALITY_SNI"          ""
 	save_state "XHTTP_REALITY_SNI"    ""
-	# 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" "" —— 菜单 x 不得清空表里分配的域名
+	# 规则 1：此处原有 save_state "XHTTP_REALITY_DOMAIN" "" —— Xray 重新配置不得清空表里分配的域名
 	save_state "REALITY_SERVER_NAMES" ""
 	save_state "REALITY_SHORT_ID"     ""
 	save_state "REALITY_SHORT_IDS"    ""
@@ -4596,9 +4731,9 @@ do_selinux_mgmt() {
     case "$status" in
         Enforcing)
             echo "  1. 切换到 Permissive 模式"
-            echo "  q. 返回主菜单"
+            echo -e "  ${WHITE}q. 返回上一级${NC}"
             echo ""
-            read -rp "  请选择 [1/q]: " mgmt_choice
+            read -rp "  请选择 [1/q]: " mgmt_choice || return
             case "${mgmt_choice:-}" in
                 1)
                     if setenforce 0 2>/dev/null; then
@@ -4612,9 +4747,9 @@ do_selinux_mgmt() {
         Permissive)
             if $ports_ok && $bool_ok; then
                 echo "  1. 切换到 Enforcing 模式（策略已就绪）"
-                echo "  q. 返回主菜单"
+                echo -e "  ${WHITE}q. 返回上一级${NC}"
                 echo ""
-                read -rp "  请选择 [1/q]: " mgmt_choice
+                read -rp "  请选择 [1/q]: " mgmt_choice || return
                 case "${mgmt_choice:-}" in
                     1)
                         if setenforce 1 2>/dev/null; then
@@ -4627,9 +4762,9 @@ do_selinux_mgmt() {
             else
                 echo "  1. 切换到 Enforcing 模式（策略不完整，不建议）"
                 echo "  2. 先修复缺失的 SELinux 策略再切换"
-                echo "  q. 返回主菜单"
+                echo -e "  ${WHITE}q. 返回上一级${NC}"
                 echo ""
-                read -rp "  请选择: " mgmt_choice
+                read -rp "  请选择: " mgmt_choice || return
                 case "${mgmt_choice:-}" in
                     1)
                         log_warn "端口标签或布尔值不完整，强制切换 Enforcing 可能导致服务异常"
@@ -4659,7 +4794,7 @@ do_selinux_mgmt() {
     esac
 
     echo ""
-    read -rp "按回车返回主菜单..." _
+    read -rp "按回车继续..." _
     return
 }
 
@@ -4673,7 +4808,282 @@ do_reinstall_all() {
     cleanup_all_modules
     rm -f "$STATE_FILE"
     init_state
+    local FULL_INSTALL=1
     run_full_install_flow
+    done_return
+}
+
+# ── 菜单（分类子菜单）──────────────────────────────────────
+# 动作函数均为既有 do_*，本段只做显示与分发；动作完成后回到所在子菜单，
+# q 返回上一级。旧平铺菜单的编号/字母快捷键已一次性切换、不保留别名。
+
+_menu_header() {
+    clear
+    echo ""
+    echo -e "${BLUE}================ $1 ================${NC}"
+    echo ""
+}
+
+_menu_invalid() {
+    log_error "无效选择"
+    sleep 1
+}
+
+# ── 菜单定义（单一数据源）────────────────────────────────────
+# 每项格式：显示名|动作名|函数|完成后暂停(1/空)
+# 主菜单展开、子菜单展示、N.M 直达分发都读这份，避免名称/编号漂移。
+MENU_CAT_1_TITLE="系统准备"
+MENU_ITEMS_1=(
+    "内核升级|内核升级|do_upgrade_kernel|"
+    "系统优化|系统优化|do_optimize_system|"
+    "Unbound|安装 Unbound|do_inst_unbound|"
+    "WARP 凭证|配置 WARP|do_warp|"
+    "SELinux 管理|SELinux 管理|do_selinux_mgmt|"
+)
+MENU_CAT_2_TITLE="域名与证书"
+MENU_ITEMS_2=(
+    "申请证书/配置表|申请证书|do_inst_cert|"
+    "域名分配与到期|域名分配与证书到期|show_domain_allocation|1"
+)
+MENU_CAT_3_TITLE="协议服务"
+MENU_ITEMS_3=(
+    "Nginx|Nginx|menu_component_nginx|"
+    "Xray|Xray|menu_component_xray|"
+    "Sing-Box|Sing-Box|menu_component_singbox|"
+    "Hysteria2|Hysteria2|menu_component_hysteria2|"
+    "NaiveProxy|NaiveProxy|menu_component_naive|"
+    "mosdns-x|mosdns-x|menu_component_mosdns|"
+)
+MENU_CAT_4_TITLE="升级组件"
+MENU_ITEMS_4=(
+    "单个组件升级|升级组件|do_upgrade_menu|"
+    "全部升级|全部升级|do_upgrade_menu:7|"
+    "升级日志|升级日志|do_upgrade_menu:l|"
+    "实时跟踪|实时跟踪|do_upgrade_menu:t|"
+    "自动升级设置|自动升级设置|do_upgrade_menu:a|"
+)
+MENU_CAT_5_TITLE="客户端订阅"
+MENU_ITEMS_5=(
+    "生成客户端链接|生成客户端链接|do_client|"
+    "重置全部凭据|重置所有节点凭据并生成新订阅|do_reset_client_credentials|"
+)
+MENU_CAT_6_TITLE="安全加固"
+MENU_ITEMS_6=(
+    "SSH 检查/加固|SSH 登录安全检查/加固|do_security_ssh|"
+    "SSH 公钥管理|SSH 公钥管理|do_security_keys|"
+    "nftables 防火墙|nftables 防火墙安装/配置|do_firewall_nftables|"
+    "CrowdSec 安装/配置|CrowdSec 安装/配置|do_crowdsec_install_config|"
+    "CrowdSec 更新|CrowdSec 更新|do_crowdsec_update|"
+)
+MENU_CAT_7_TITLE="状态与诊断"
+MENU_ITEMS_7=(
+    "当前状态|查看状态|show_status|1"
+    "配置健康检查|配置健康检查|do_preflight_report|"
+)
+MENU_CAT_8_TITLE="维护"
+MENU_ITEMS_8=(
+    "同步模块|同步模块|do_sync_modules|"
+    "系统清理|系统清理|do_cleanup|"
+    "卸载/清理|卸载/清理|do_uninstall_menu|"
+    "全部重装|全部重装|do_reinstall_all|"
+)
+
+# 东亚宽度（中文按 2 计，与 render_table 同算法）
+_menu_disp_width() {
+    python3 -c 'import sys,unicodedata; print(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in sys.argv[1]))' "$1"
+}
+
+# 执行一个菜单项：动作类经 run_menu_action；组件菜单/升级菜单直接进入
+_menu_run_item() {
+    local entry="$1" name label func pause
+    IFS='|' read -r name label func pause <<< "$entry"
+    case "$func" in
+        menu_component_*) "$func" ;;
+        do_upgrade_menu)
+            run_menu_action "升级组件" do_upgrade_menu ;;
+        do_upgrade_menu:*)
+            run_menu_action "$label" do_upgrade_menu "${func#do_upgrade_menu:}" ;;
+        *)
+            run_menu_action "$label" "$func"
+            if [[ -n "$pause" ]]; then read -rp "按回车继续..." _; fi
+            ;;
+    esac
+    return 0
+}
+
+# 子菜单选项一行 3 个（与主菜单展开一致），参数为已带编号的标签
+_menu_print_row() {
+    local cols="$1"; shift
+    local -a labels=("$@")
+    local width=26; (( cols == 2 )) && width=38
+    local i label w pad line="" col=0
+    for i in "${!labels[@]}"; do
+        label="${labels[$i]}"
+        w=$(_menu_disp_width "$label")
+        pad=$((width - w)); (( pad < 2 )) && pad=2
+        if (( col == cols - 1 )); then
+            line+="    ${WHITE}${label}${NC}"
+            echo -e "$line"; echo ""; echo ""; line=""; col=0
+        else
+            line+="    ${WHITE}${label}${NC}$(printf '%*s' "$pad" '')"
+            col=$((col+1))
+        fi
+    done
+    if [[ -n "$line" ]]; then echo -e "$line"; echo ""; echo ""; fi
+    return 0
+}
+
+# 通用分类子菜单
+menu_category() {
+    local cat="$1"
+    local title_var="MENU_CAT_${cat}_TITLE" items_var="MENU_ITEMS_${cat}"
+    local -n _items="$items_var"
+    while true; do
+        _menu_header "${!title_var}"
+        local i entry name
+        local -a _labels=()
+        for i in "${!_items[@]}"; do
+            entry="${_items[$i]}"; name="${entry%%|*}"
+            _labels+=("$((i+1)). ${name}")
+        done
+        _labels+=("q. 返回主菜单")
+        _menu_print_row 3 "${_labels[@]}"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice || return
+        echo ""
+        if [[ "$choice" == "q" || "$choice" == "Q" ]]; then
+            return
+        elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#_items[@]} )); then
+            _menu_run_item "${_items[$((choice-1))]}"
+        else
+            _menu_invalid
+        fi
+    done
+}
+
+menu_system()      { menu_category 1; }
+menu_domain()      { menu_category 2; }
+menu_protocol()    { menu_category 3; }
+menu_client()      { menu_category 5; }
+menu_security()    { menu_category 6; }
+menu_status()      { menu_category 7; }
+menu_maintenance() { menu_category 8; }
+
+# 协议组件操作菜单：1 安装 / 2 配置 / 3 重新配置 / [额外项] / 卸载。
+# mosdns-x 安装已含配置，无配置/重新配置，编号为 1 安装 / 2 卸载（不对齐占位）。
+menu_component() {
+    local title="$1" inst="$2" conf="$3" reconf="$4" cleanup="$5"
+    local extra_label="${6:-}" extra_func="${7:-}"
+    while true; do
+        _menu_header "协议服务 → ${title}"
+        local -a _labels=()
+        if [[ -z "$conf" ]]; then
+            _labels=("1. 安装 ${title}（已含配置）" "2. 卸载 ${title}")
+        else
+            _labels=("1. 安装 ${title}" "2. 配置 ${title}" "3. 重新配置 ${title}（先清理再生成）")
+            if [[ -n "$extra_func" ]]; then
+                _labels+=("4. ${extra_label}" "5. 卸载 ${title}")
+            else
+                _labels+=("4. 卸载 ${title}")
+            fi
+        fi
+        _labels+=("q. 返回协议服务")
+        _menu_print_row 3 "${_labels[@]}"
+        echo ""
+        local choice
+        read -rp "  请选择: " choice || return
+        echo ""
+        case "$choice" in
+            1) run_menu_action "安装 ${title}" "$inst" ;;
+            2)
+                if [[ -z "$conf" ]]; then
+                    do_cleanup_component "$title" "$cleanup"
+                else
+                    run_menu_action "配置 ${title}" "$conf"
+                fi
+                ;;
+            3)
+                if [[ -n "$reconf" ]]; then
+                    run_menu_action "重新配置 ${title}" "$reconf"
+                else
+                    _menu_invalid
+                fi
+                ;;
+            4)
+                if [[ -n "$extra_func" ]]; then
+                    run_menu_action "$extra_label" "$extra_func"
+                    done_return
+                elif [[ -n "$conf" ]]; then
+                    do_cleanup_component "$title" "$cleanup"
+                else
+                    _menu_invalid
+                fi
+                ;;
+            5)
+                if [[ -n "$extra_func" ]]; then
+                    do_cleanup_component "$title" "$cleanup"
+                else
+                    _menu_invalid
+                fi
+                ;;
+            q|Q) return ;;
+            *) _menu_invalid ;;
+        esac
+    done
+}
+
+menu_component_nginx()     { menu_component "Nginx" do_inst_nginx do_conf_nginx do_reconf_nginx cleanup_nginx_module; }
+menu_component_xray()      { menu_component "Xray" do_inst_xray do_conf_xray do_reconf_xray cleanup_xray_module; }
+menu_component_singbox()   { menu_component "Sing-Box" do_inst_singbox do_conf_singbox do_reconf_singbox cleanup_singbox_module; }
+menu_component_hysteria2() { menu_component "Hysteria2" do_inst_hysteria2 do_conf_hysteria2 do_reconf_hysteria2 cleanup_hysteria2_module "设置 Hysteria2 资源限制（CPU/内存）" do_set_hysteria2_limits; }
+menu_component_naive()     { menu_component "NaiveProxy" do_inst_naive do_conf_naive do_reconf_naive cleanup_naive_module; }
+menu_component_mosdns()    { menu_component "mosdns-x" do_inst_mosdns "" "" cleanup_mosdns_module; }
+
+# 主菜单展开二级项：每行 3 个，列宽按东亚宽度对齐
+_menu_print_expanded() {
+    local cat entry name label i col=0 line="" w pad
+    for cat in 1 2 3 4 5 6 7 8; do
+        local title_var="MENU_CAT_${cat}_TITLE" items_var="MENU_ITEMS_${cat}"
+        local -n _items="$items_var"
+        if [[ "$cat" == "3" ]]; then
+            echo -e "  ${YELLOW}3  ${!title_var}${NC} ${WHITE}（选组件后再选 安装/配置/重新配置/卸载）${NC}"
+        else
+            echo -e "  ${YELLOW}${cat}  ${!title_var}${NC}"
+        fi
+        line=""; col=0
+        for i in "${!_items[@]}"; do
+            entry="${_items[$i]}"; name="${entry%%|*}"
+            label="$((i+1)) ${name}"  # 子项显示本分类内编号；输入仍支持 N.M 直达
+            if (( col == 2 )); then
+                line+="    ${WHITE}${label}${NC}"
+                echo -e "$line"; line=""; col=0
+            else
+                w=$(_menu_disp_width "$label")
+                pad=$(( 24 - w )); (( pad < 2 )) && pad=2
+                line+="    ${WHITE}${label}${NC}$(printf '%*s' "$pad" '')"
+                col=$((col+1))
+            fi
+        done
+        if [[ -n "$line" ]]; then echo -e "$line"; fi
+        echo ""
+    done
+    return 0
+}
+
+# N.M 直达：执行后进入该分类子菜单（3.M 进组件菜单、4.M 进升级菜单后回主菜单）
+_menu_direct() {
+    local cat="$1" idx="$2"
+    local items_var="MENU_ITEMS_${cat}"
+    local -n _items="$items_var"
+    if (( idx < 1 || idx > ${#_items[@]} )); then
+        _menu_invalid; return
+    fi
+    _menu_run_item "${_items[$((idx-1))]}"
+    case "$cat" in
+        3|4) ;;
+        *) menu_category "$cat" ;;
+    esac
 }
 
 # ── 主循环 ─────────────────────────────────────────────────
@@ -4685,110 +5095,35 @@ main_menu_loop() {
         echo -e "${BLUE}   Xray + Nginx + Sing-Box 部署工具${NC}"
         echo -e "${BLUE}   GitHub: cctvhd/xray-nginx-deploy${NC}"
         echo -e "${BLUE}==========================================${NC}"
-
-        show_status
-
-        echo "  === 安装 ==="
-        echo "  1. 升级内核"
-        echo "  2. 优化系统"
-        echo "  3. 安装并配置 Unbound"
-        echo "  4. 安装 Nginx"
-        echo "  5. 申请 SSL 证书"
-        echo "  6. 安装 Xray"
-        echo "  7. 安装 Sing-Box"
-        echo "  8. 安装 Hysteria2"
-        echo "  9. 安装 NaiveProxy"
-        echo "  y. 安装 mosdns-x（DoH 入口：装后端 + 配置入口域名/路径）"
         echo ""
-        echo "  === 配置 ==="
-        echo "  10. 配置 Nginx"
-        echo "  11. 配置 Xray"
-        echo "  12. 配置 Sing-Box"
-        echo "  13. 配置 Hysteria2"
-        echo "  14. 配置 NaiveProxy"
-        echo " n. 重新配置 Nginx（先清理再生成）"
-        echo " x. 重新配置 Xray（先清理再生成）"
-        echo " g. 重新配置 Sing-Box（先清理再生成）"
-        echo " h. 重新配置 Hysteria2（先清理再生成）"
-        echo " o. 设置 Hysteria2 资源限制（CPU/内存）"
-        echo " i. 重新配置 NaiveProxy（先清理再生成）"
+        show_status summary
         echo ""
-        echo "  === 其他 ==="
-        echo "  a. 生成客户端链接"
-        echo "  k. 重置所有节点凭据并生成新订阅"
-        echo "  b. 查看当前状态"
-        echo "  l. 查看域名分配与证书到期"
-        echo "  c. 检查配置健康（preflight）"
-        echo "  d. SSH 登录安全检查/加固"
-        echo "  m. SSH 公钥管理（查看/追加/替换）"
-        echo "  f. nftables 防火墙安装/配置"
-        echo "  e. CrowdSec 安装/配置"
-        echo "  j. CrowdSec 更新"
-        echo "  s. 同步/更新模块到本地缓存"
-        echo "  v. 升级组件（后台运行）"
-        echo "  w. 配置 WARP WireGuard 凭证（步骤 11/12 的前置依赖）"
-        echo "  u. 卸载 / 清理模块"
-        echo "  t. 系统清理 / 维护（日志·缓存·kdump·旧内核体检）"
-        echo "  p. SELinux 管理"
-        echo "  r. 全部重装（先清理再执行全流程）"
-        echo "  0. 全流程一键安装（含内核升级与系统优化）"
-        echo "  q. 退出"
+        echo -e "  ${YELLOW}0  一键安装（全流程）${NC}"
+        _menu_print_expanded
+        echo -e "  ${WHITE}q  退出${NC}"
+        echo -e "  ${WHITE}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
-        echo -e "  再次运行: ${CYAN}bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
-        echo ""
-        read -rp "  请选择: " choice
+        local choice
+        read -rp "  请选择（输入 1 进分类，输入 5.1 直达）: " choice || break
         echo ""
 
         case "$choice" in
-            1) run_menu_action "内核升级"          do_upgrade_kernel ;;
-            2) run_menu_action "系统优化"          do_optimize_system ;;
-            3) run_menu_action "安装 Unbound"      do_inst_unbound ;;
-            4) run_menu_action "安装 Nginx"        do_inst_nginx ;;
-            5) run_menu_action "申请证书"          do_inst_cert ;;
-            6) run_menu_action "安装 Xray"         do_inst_xray ;;
-            7) run_menu_action "安装 Sing-Box"     do_inst_singbox ;;
-            8) run_menu_action "安装 Hysteria2"    do_inst_hysteria2 ;;
-            9) run_menu_action "安装 NaiveProxy"   do_inst_naive ;;
-          y|Y) run_menu_action "安装 mosdns-x"      do_inst_mosdns ;;
-           10) run_menu_action "配置 Nginx"        do_conf_nginx ;;
-           11) run_menu_action "配置 Xray"         do_conf_xray ;;
-           12) run_menu_action "配置 Sing-Box"     do_conf_singbox ;;
-           13) run_menu_action "配置 Hysteria2"    do_conf_hysteria2 ;;
-           14) run_menu_action "配置 NaiveProxy"   do_conf_naive ;;
-          n|N) run_menu_action "重新配置 Nginx"      do_reconf_nginx ;;
-          x|X) run_menu_action "重新配置 Xray"       do_reconf_xray ;;
-          g|G) run_menu_action "重新配置 Sing-Box"   do_reconf_singbox ;;
-          h|H) run_menu_action "重新配置 Hysteria2"  do_reconf_hysteria2 ;;
-          o|O) run_menu_action "设置 Hysteria2 资源限制" do_set_hysteria2_limits ;;
-          i|I) run_menu_action "重新配置 NaiveProxy" do_reconf_naive ;;
-            a|A) run_menu_action "生成客户端链接"   do_client ;;
-            k|K) run_menu_action "重置所有节点凭据并生成新订阅" do_reset_client_credentials ;;
-            b|B)
-                run_menu_action "查看状态" show_status
-                read -rp "按回车返回主菜单..." _
-                ;;
-            l|L)
-                run_menu_action "域名分配与证书到期" show_domain_allocation
-                read -rp "按回车返回主菜单..." _
-                ;;
-            c|C) run_menu_action "配置健康检查"   do_preflight_report ;;
-            d|D) run_menu_action "SSH 登录安全检查/加固" do_security_ssh ;;
-            m|M) run_menu_action "SSH 公钥管理" do_security_keys ;;
-            f|F) run_menu_action "nftables 防火墙安装/配置" do_firewall_nftables ;;
-            e|E) run_menu_action "CrowdSec 安装/配置" do_crowdsec_install_config ;;
-            j|J) run_menu_action "CrowdSec 更新" do_crowdsec_update ;;
-            s|S) run_menu_action "同步模块"        do_sync_modules ;;
-            v|V) run_menu_action "升级组件"        do_upgrade_menu ;;
-            w|W) run_menu_action "配置 WARP"       do_warp ;;
-            u|U) run_menu_action "卸载/清理"       do_uninstall_menu ;;
-            t|T) run_menu_action "系统清理"         do_cleanup ;;
-            p|P) run_menu_action "SELinux 管理"    do_selinux_mgmt ;;
-            r|R) run_menu_action "全部重装"        do_reinstall_all ;;
-            0) run_menu_action "一键安装"          run_full_install_flow ;;
+            0) run_menu_action "一键安装" do_full_install ;;
+            1) menu_system ;;
+            2) menu_domain ;;
+            3) menu_protocol ;;
+            4) run_menu_action "升级组件" do_upgrade_menu ;;
+            5) menu_client ;;
+            6) menu_security ;;
+            7) menu_status ;;
+            8) menu_maintenance ;;
             q|Q) exit 0 ;;
             *)
-                log_error "无效选择"
-                sleep 1
+                if [[ "$choice" =~ ^[1-8]\.[0-9]+$ ]]; then
+                    _menu_direct "${choice%%.*}" "${choice##*.}"
+                else
+                    _menu_invalid
+                fi
                 ;;
         esac
     done

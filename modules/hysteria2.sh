@@ -61,7 +61,11 @@ install_hysteria2() {
 _read_hysteria2() {
     local _prompt="$1" _var="$2"
     if ! read -rp "$_prompt" "$_var"; then
-        log_error "读取输入失败（EOF / 非交互模式）：已中止，未改动任何配置、未重启服务"
+        log_error "读取输入失败（EOF / 非交互模式）：已中止，未改动任何配置、未重启服务" >&2
+        if [[ -n "${_hy2_state_snap:-}" && -f "${_hy2_state_snap}" ]]; then
+            cp -p "${_hy2_state_snap}" "$STATE_FILE" 2>/dev/null || true
+            rm -f "${_hy2_state_snap}"
+        fi
         exit 1
     fi
 }
@@ -173,10 +177,10 @@ _hysteria2_apply_resource_limits() {
     save_state "HYSTERIA2_MEM_LIMIT" "$mem_limit"
 }
 
-# 交互设置 hysteria-server 的 CPU/内存限制（主菜单 o 入口）
+# 交互设置 hysteria-server 的 CPU/内存限制（「协议服务 → Hysteria2 → 资源限制」入口）
 set_hysteria2_limits() {
     if ! systemctl list-unit-files hysteria-server.service &>/dev/null; then
-        log_warn "未找到 hysteria-server 服务，请先完成步骤 8（安装 Hysteria2）"
+        log_warn "未找到 hysteria-server 服务，请先完成「协议服务 → Hysteria2 → 安装」"
         return 1
     fi
     local cur_cpu cur_mem
@@ -224,6 +228,11 @@ set_hysteria2_limits() {
 configure_hysteria2() {
     log_step "配置 Hysteria2..."
 
+    # state 快照：配置失败时还原，保证 state 与线上配置一致（订阅不脱节）
+    local _hy2_state_snap
+    _hy2_state_snap=$(mktemp)
+    cp -p "$STATE_FILE" "$_hy2_state_snap" 2>/dev/null || true
+
     # 记下改之前的跳跃段，结尾时若变了就刷新防火墙清理旧段
     local _old_ph_start _old_ph_end
     _old_ph_start=$(get_state "HYSTERIA2_PH_START" "")
@@ -241,7 +250,7 @@ configure_hysteria2() {
     HY2_DOMAIN=$(get_state "HYSTERIA2_DOMAIN")
 
     if [[ -z "${HY2_DOMAIN}" ]]; then
-        log_error "Hysteria2 域名未配置，请先执行步骤 4（SSL 证书）添加域名并分配协议"
+        log_error "Hysteria2 域名未配置，请先执行「域名与证书 → 申请证书/配置表」添加域名并分配协议"
         exit 1
     fi
 
@@ -489,7 +498,7 @@ _collect_obfs_password() {
         obfs_status="true"
         obfs_type="salamander"
         obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
-        obfs_pass="$(_collect_obfs_password "${obfs_pass}")"
+        obfs_pass="$(_collect_obfs_password "${obfs_pass}")" || exit 1
         if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
             log_info "混淆: salamander (密码=认证口令，未设独立混淆密码)"
         else
@@ -503,7 +512,7 @@ _collect_obfs_password() {
         obfs_status="true"
         obfs_type="gecko"
         obfs_pass="$(get_state "HYSTERIA2_OBFS_PASSWORD" "${HY2_PASS}")"
-        obfs_pass="$(_collect_obfs_password "${obfs_pass}")"
+        obfs_pass="$(_collect_obfs_password "${obfs_pass}")" || exit 1
         if [[ "${obfs_pass}" == "${HY2_PASS}" ]]; then
             log_info "混淆: gecko (实验性，密码=认证口令，未设独立混淆密码)"
         else
@@ -737,12 +746,49 @@ _collect_obfs_password() {
         save_state "HYSTERIA2_PH_MAX" ""
     fi
 
+    # trafficStats（参考 hy2.sh: 1770-1775）
+    # 端口首次随机生成后存 state，以后复用；每次重配都变会断监控/防火墙规则。
+    local ts_port
+    ts_port="$(get_state "HYSTERIA2_STATS_PORT" "")"
+    # 统计端口固定在 9000-9999：避开临时端口范围 10000-65535，
+    # 否则出站连接可能占用该端口，导致 hysteria 重启绑定失败。
+    # state 里的旧值（>=10000）会被下面的判断视为无效并重新生成。
+    if [[ -z "${ts_port}" ]] || ! [[ "${ts_port}" =~ ^[0-9]+$ ]] || (( ts_port < 9000 || ts_port > 9999 )); then
+        local _old_ts_port="${ts_port}" _try _found=0
+        # 排除常用服务端口与 state 里已分配的端口（SSH / 端口跳跃范围），
+        # ss 只能查到正在监听的，还没启动的靠这里挡。
+        local _ph_start _ph_end _ssh_ports
+        _ph_start="$(get_state "HYSTERIA2_PH_START" "")"
+        _ph_end="$(get_state "HYSTERIA2_PH_END" "")"
+        _ssh_ports="$(get_state "SSH_PORTS" "")"
+        for _try in $(seq 1 10); do
+            ts_port=$(( RANDOM % 1000 + 9000 ))
+            case "$ts_port" in 9000|9090|9100|9443) continue ;; esac
+            [[ " ${_ssh_ports//,/ } " == *" ${ts_port} "* ]] && continue
+            if [[ "${_ph_start}" =~ ^[0-9]+$ && "${_ph_end}" =~ ^[0-9]+$ ]] \
+               && (( ts_port >= _ph_start && ts_port <= _ph_end )); then
+                continue
+            fi
+            [[ -n "$(ss -Hlntu "sport = :${ts_port}" 2>/dev/null)" ]] && continue
+            _found=1; break
+        done
+        if [[ "$_found" != "1" ]]; then
+            log_error "Hysteria2 统计端口生成失败：9000-9999 内重试 10 次均被占用/排除"
+            cp -p "$_hy2_state_snap" "$STATE_FILE" 2>/dev/null || true
+            log_warn "已还原 Hysteria2 相关 state"
+            rm -f "$_hy2_state_snap"
+            return 1
+        fi
+        save_state "HYSTERIA2_STATS_PORT" "${ts_port}"
+        [[ -n "${_old_ts_port}" ]] && log_info "Hysteria2 统计端口已从 ${_old_ts_port} 改为 ${ts_port}（避开临时端口范围）"
+    fi
+
     # ── 11. 写入配置文件 ──────────────────────────────────────
     mkdir -p /etc/hysteria
 
-    local yaml="/etc/hysteria/config.yaml"
-    # 有意清空配置文件，后续以 >> 追加方式逐段写入
-    : > "$yaml"
+    # 先写临时文件，YAML 校验通过才备份旧配置并替换（见 trafficStats 段之后）
+    local yaml
+    yaml=$(mktemp /etc/hysteria/.config.yaml.tmp.XXXXXX)
 
     # listen（参考 hy2.sh: 1574-1580）
     if [[ "${portHoppingStatus}" == "true" ]]; then
@@ -949,21 +995,32 @@ outbounds:
       fastOpen: false
 EOF
 
-    # trafficStats（参考 hy2.sh: 1770-1775）
-    # 端口首次随机生成后存 state，以后复用；每次重配都变会断监控/防火墙规则。
-    local ts_port
-    ts_port="$(get_state "HYSTERIA2_STATS_PORT" "")"
-    if [[ -z "${ts_port}" ]] || ! [[ "${ts_port}" =~ ^[0-9]+$ ]] || (( ts_port < 10001 || ts_port > 65534 )); then
-        ts_port=$(( (RANDOM % (65534 - 10001)) + 10001 ))
-        save_state "HYSTERIA2_STATS_PORT" "${ts_port}"
-    fi
-    [[ "${ts_port}" == "${HY2_PORT}" ]] && ts_port=$(( HY2_PORT + 1 ))
     cat >> "$yaml" << EOF
 trafficStats:
   listen: 127.0.0.1:${ts_port}
   secret: ${HY2_PASS}
 EOF
 
+    # YAML 语法检查（hysteria 无纯校验模式，不做 timeout 试跑）
+    if python3 -c 'import yaml' 2>/dev/null; then
+        if ! python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$yaml"; then
+            log_error "Hysteria2 配置 YAML 语法检查失败，保留旧配置"
+            rm -f "$yaml"
+            cp -p "$_hy2_state_snap" "$STATE_FILE" 2>/dev/null || true
+            log_warn "已还原 Hysteria2 相关 state"
+            rm -f "$_hy2_state_snap"
+            return 1
+        fi
+    else
+        log_warn "未安装 PyYAML，跳过语法检查"
+    fi
+    if [[ -f /etc/hysteria/config.yaml ]]; then
+        cp -p /etc/hysteria/config.yaml /etc/hysteria/config.yaml.bak
+        chmod 600 /etc/hysteria/config.yaml.bak
+    fi
+    mv -f "$yaml" /etc/hysteria/config.yaml
+    chown hysteria:hysteria /etc/hysteria/config.yaml 2>/dev/null || true
+    chmod 600 /etc/hysteria/config.yaml
     log_info "已写入 /etc/hysteria/config.yaml"
 
     # ── 12. 证书复制到 /etc/hysteria/ ─────────────────────────
@@ -1079,18 +1136,34 @@ HOOK
         (( _wait++ ))
     done
 
-    if ! systemctl start hysteria-server.service; then
-        log_error "Hysteria2 启动命令失败"
-        journalctl -u hysteria-server.service --no-pager -n 20
-    else
+    local _hy2_started=0
+    if systemctl start hysteria-server.service; then
         sleep 2
-        if systemctl is-active --quiet hysteria-server.service; then
-            log_info "Hysteria2 服务已启动"
-        else
-            log_warn "Hysteria2 服务未能正常启动，请检查："
-            log_warn "  journalctl -u hysteria-server.service --no-pager -n 20"
-        fi
+        systemctl is-active --quiet hysteria-server.service && _hy2_started=1
     fi
+    if [[ "$_hy2_started" != "1" ]]; then
+        if [[ -f /etc/hysteria/config.yaml.bak ]]; then
+            cp -p /etc/hysteria/config.yaml.bak /etc/hysteria/config.yaml
+            chown hysteria:hysteria /etc/hysteria/config.yaml 2>/dev/null || true
+            chmod 600 /etc/hysteria/config.yaml
+            systemctl start hysteria-server.service 2>/dev/null || true
+            sleep 2
+            if systemctl is-active --quiet hysteria-server.service; then
+                log_error "新配置启动失败，已回滚到旧配置"
+            else
+                log_error "Hysteria2 启动失败（旧配置也无法启动）"
+            fi
+        else
+            log_error "Hysteria2 启动失败（无旧配置可回滚）"
+        fi
+        journalctl -u hysteria-server.service --no-pager -n 20
+        cp -p "$_hy2_state_snap" "$STATE_FILE" 2>/dev/null || true
+        log_warn "已还原 Hysteria2 相关 state"
+        rm -f "$_hy2_state_snap"
+        return 1
+    fi
+    rm -f "$_hy2_state_snap"
+    log_info "Hysteria2 服务已启动"
 
     # ── 16. 客户端信息 ────────────────────────────────────────
     local client_port_display="${HY2_PORT}"
@@ -1140,8 +1213,8 @@ HOOK
 
     # 生成链接
     local hy2_pass_encoded obfs_pass_encoded
-    hy2_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${HY2_PASS}', safe=''))" 2>/dev/null || echo "${HY2_PASS}")
-    obfs_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${obfs_pass}', safe=''))" 2>/dev/null || echo "${obfs_pass}")
+    hy2_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$HY2_PASS" 2>/dev/null || echo "${HY2_PASS}")
+    obfs_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$obfs_pass" 2>/dev/null || echo "${obfs_pass}")
 
     local hy2_url_extra="sni=${HY2_DOMAIN}&insecure=0"
     [[ "${portHoppingStatus}" == "true" ]] && hy2_url_extra+="&mport=${portHoppingStart}-${portHoppingEnd}"
@@ -1172,9 +1245,9 @@ HOOK
             declare -F firewall_refresh_from_state >/dev/null 2>&1 \
                 || { declare -F load_module >/dev/null 2>&1 && load_module firewall >/dev/null 2>&1 || true; }
             if declare -F firewall_refresh_from_state >/dev/null 2>&1; then
-                firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动重跑选项 f 更新跳跃段"
+                firewall_refresh_from_state || log_warn "防火墙刷新失败，请手动重跑「安全加固 → nftables 防火墙」更新跳跃段"
             else
-                log_warn "未找到防火墙刷新函数，请手动重跑选项 f 更新跳跃段"
+                log_warn "未找到防火墙刷新函数，请手动重跑「安全加固 → nftables 防火墙」更新跳跃段"
             fi
         else
             log_info "端口跳跃段已变化，但防火墙未配置过，跳过刷新"
@@ -1190,7 +1263,7 @@ HOOK
 change_hysteria2_proxy() {
     local _cfg="/etc/hysteria/config.yaml"
     if [[ ! -s "${_cfg}" ]] || ! command -v hysteria &>/dev/null; then
-        log_warn "Hysteria2 未安装或配置不存在，请先完成步骤 8/13"
+        log_warn "Hysteria2 未安装或配置不存在，请先完成「协议服务 → Hysteria2 → 安装/配置」"
         return 1
     fi
     local _cur_url
@@ -1237,6 +1310,6 @@ PYEOF
 run_hysteria2() {
     log_step "========== Hysteria2 安装 =========="
     install_hysteria2
-    configure_hysteria2
+    configure_hysteria2 || return 1
     log_info "========== Hysteria2 安装 & 配置完成 =========="
 }

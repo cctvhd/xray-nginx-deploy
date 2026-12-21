@@ -84,7 +84,7 @@ _crowdsec_ensure_repo() {
             # Debian 13 起发行版自带 crowdsec + bouncer; packagecloud 未必有
             # 对应 codename 的仓库 (trixie 无 Release 文件, 加了反而污染 apt)。
             # 发行版源已有候选就用发行版包, 并清掉已加的坏 packagecloud 源。
-            if apt-cache policy crowdsec 2>/dev/null | grep -q "Candidate: [0-9]"; then
+            if apt-cache madison crowdsec 2>/dev/null | grep -v packagecloud | grep -qE '\| [0-9]+\.[0-9]+'; then
                 if [[ -f "$repo_file" ]]; then
                     rm -f "$repo_file"
                     log_info "已移除 packagecloud 源 (发行版自带 CrowdSec, 避免坏源污染 apt)"
@@ -128,8 +128,8 @@ _crowdsec_bouncer_conf() {
 
 _crowdsec_set_yaml_key() {
     local file="$1" key="$2" value="$3"
-    if grep -qiE "^[[:space:]]*${key}:" "$file"; then
-        sed -i -E "s|^[[:space:]]*${key}:.*|${key}: ${value}|I" "$file"
+    if grep -qiE "^${key}:" "$file"; then
+        sed -i -E "s|^${key}:.*|${key}: ${value}|I" "$file"
     else
         printf '\n%s: %s\n' "$key" "$value" >> "$file"
     fi
@@ -221,15 +221,34 @@ _crowdsec_write_nginx_acquis() {
 
     mkdir -p "$(dirname "$target")"
     [[ -f "$target" ]] && cp -f "$target" "${target}.bak.$(date +%Y%m%d%H%M%S)"
-    {
-        echo "---"
-        echo "filenames:"
-        for log in "${logs[@]}"; do
-            echo "  - ${log}"
-        done
-        echo "labels:"
-        echo "  type: nginx"
-    } > "$target"
+    if [[ "$target" == "/etc/crowdsec/acquis.yaml" ]]; then
+        # 退回主文件时追加独立 YAML 文档，不覆盖已有采集配置；已追加过则跳过
+        if grep -q "xray-nginx-deploy nginx acquis" "$target" 2>/dev/null; then
+            log_info "nginx acquis 已存在于 ${target}，跳过追加"
+            save_state "CROWDSEC_NGINX_ACQUIS" "$target"
+            return 0
+        fi
+        {
+            echo "---"
+            echo "# xray-nginx-deploy nginx acquis"
+            echo "filenames:"
+            for log in "${logs[@]}"; do
+                echo "  - ${log}"
+            done
+            echo "labels:"
+            echo "  type: nginx"
+        } >> "$target"
+    else
+        {
+            echo "---"
+            echo "filenames:"
+            for log in "${logs[@]}"; do
+                echo "  - ${log}"
+            done
+            echo "labels:"
+            echo "  type: nginx"
+        } > "$target"
+    fi
     log_info "已写入 nginx acquis: ${target}"
     save_state "CROWDSEC_NGINX_ACQUIS" "$target"
 }
@@ -308,6 +327,35 @@ _crowdsec_verify() {
     nft list ruleset 2>/dev/null | grep -A5 -i "crowdsec" || log_warn "暂无 crowdsec nftables 规则，等待决策生效后会出现"
 }
 
+
+_crowdsec_whitelist_admin_interactive() {
+    local admin_ip input dir file
+    admin_ip=$(awk '{print $1}' <<< "${SSH_CONNECTION:-}")
+    [[ -z "$admin_ip" ]] && return 0
+    read -rp "把当前 SSH 来源 IP ${admin_ip} 加入 CrowdSec 白名单（防自己被 ssh-bf 封）？[y/N]: " input
+    [[ "${input,,}" == "y" ]] || return 0
+    dir="/etc/crowdsec/parsers/s02-enrich"
+    file="${dir}/xray-deploy-admin-whitelist.yaml"
+    mkdir -p "$dir"
+    if [[ -f "$file" ]] && grep -qxF -- "    - ${admin_ip}" "$file"; then
+        log_info "白名单已包含 ${admin_ip}"
+        return 0
+    fi
+    if [[ -f "$file" ]]; then
+        sed -i "s|^  ip:|  ip:\n    - ${admin_ip}|" "$file"
+    else
+        cat > "$file" <<EOF
+name: xray-deploy/admin-whitelist
+description: "Admin SSH source IP whitelist (xray-nginx-deploy)"
+whitelist:
+  reason: "admin ssh source"
+  ip:
+    - ${admin_ip}
+EOF
+    fi
+    log_info "已加入 CrowdSec 白名单: ${admin_ip} (${file})"
+}
+
 run_crowdsec_install_config() {
     log_step "========== CrowdSec 安装与配置 =========="
 
@@ -315,12 +363,12 @@ run_crowdsec_install_config() {
         log_warn "nftables 未运行，建议先执行 nftables 防火墙安装/配置"
     fi
 
-    _crowdsec_ensure_repo
+    _crowdsec_ensure_repo || return 1
 
     if _crowdsec_pkg_installed "crowdsec"; then
         log_info "CrowdSec 已安装"
     else
-        _crowdsec_install_pkg "crowdsec"
+        _crowdsec_install_pkg "crowdsec" || return 1
     fi
 
     local bouncer_pkg
@@ -347,6 +395,7 @@ run_crowdsec_install_config() {
     fi
     _crowdsec_install_collections
     _crowdsec_configure_nginx_acquis_interactive
+    _crowdsec_whitelist_admin_interactive
     systemctl restart crowdsec
     systemctl restart crowdsec-firewall-bouncer
     _crowdsec_enroll_console_interactive
@@ -366,7 +415,7 @@ run_crowdsec_update() {
         return
     fi
 
-    _crowdsec_ensure_repo
+    _crowdsec_ensure_repo || return 1
     _crowdsec_update_pkgs
     _crowdsec_configure_bouncer
     _crowdsec_install_collections

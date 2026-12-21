@@ -130,8 +130,8 @@ install.sh（启动时读一次）与 modules（`load_module` 按 `/etc/xray-dep
 
 ### 当前组件状态
 
-- **Hysteria2 伪装四选一**（`modules/hysteria2.sh`）：`1 不使用 / 2 ECH / 3 salamander / 4 gecko`；ECH 与 obfs 互斥。选 ECH 写 `ech: keyPath: /etc/hysteria/ech.pem`（已存在则复用、绝不轮换），客户端链接注入 `&ech=`（只取 `ECH CONFIGS` 块、裸 base64）。菜单 13 的所有交互 `read` 走 `_read_hysteria2`（EOF → `exit 1` 干净中止，不静默回退默认值并重启）。
-- **DoH 入口 = 主菜单 `y`**（`modules/mosdns.sh`）：装 mosdns-x + 配入口域名/路径。入口 `doh.conf`/`doh_location.conf` 可绑 CDN/Reality 域（shared 落点注入 `servers.conf` 对应 vhost）；nginx `limit_req` 限流 key 必须 `$final_real_ip` 且 `limit_req_log_level notice`（否则限流拒绝喂 CrowdSec 自封 24h）。
+- **Hysteria2 伪装四选一**（`modules/hysteria2.sh`）：`1 不使用 / 2 ECH / 3 salamander / 4 gecko`；ECH 与 obfs 互斥。选 ECH 写 `ech: keyPath: /etc/hysteria/ech.pem`（已存在则复用、绝不轮换），客户端链接注入 `&ech=`（只取 `ECH CONFIGS` 块、裸 base64）。配置 Hysteria2 流程的所有交互 `read` 走 `_read_hysteria2`（EOF → `exit 1` 干净中止，不静默回退默认值并重启）。
+- **DoH 入口 = 「协议服务 → mosdns-x → 安装」**（`modules/mosdns.sh`）：装 mosdns-x + 配入口域名/路径。入口 `doh.conf`/`doh_location.conf` 可绑 CDN/Reality 域（shared 落点注入 `servers.conf` 对应 vhost）；nginx `limit_req` 限流 key 必须 `$final_real_ip` 且 `limit_req_log_level notice`（否则限流拒绝喂 CrowdSec 自封 24h）。
 - **PT 域屏蔽三处同源**（`xray.sh`/`singbox.sh`/`hysteria2.sh` 各一套语法，改要一起改）：5 个 PT 域做域级拒绝、放在 cn 分流规则之前；语义是「断开」不是改道。
 
 ### 客户端订阅

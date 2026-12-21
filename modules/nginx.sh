@@ -106,10 +106,13 @@ REPO
 
     local nginx_nofile="${GLOBAL_NOFILE_LIMIT:-1048576}"
     mkdir -p /etc/systemd/system/nginx.service.d
-    cat > /etc/systemd/system/nginx.service.d/99-xray-limits.conf << LIMITS
-[Service]
-LimitNOFILE=${nginx_nofile}
-LIMITS
+    local _limits_conf=/etc/systemd/system/nginx.service.d/99-xray-limits.conf
+    local _limits_new="[Service]
+LimitNOFILE=${nginx_nofile}"
+    if [[ ! -f "$_limits_conf" ]] || [[ "$(cat "$_limits_conf")" != "$_limits_new" ]]; then
+        printf '%s\n' "$_limits_new" > "$_limits_conf"
+        NGINX_LIMITS_CHANGED=1
+    fi
     systemctl daemon-reload >/dev/null 2>&1 || true
     log_info "Nginx systemd nofile 限制: ${nginx_nofile}"
 
@@ -142,6 +145,7 @@ create_nginx_dirs() {
 
     for domain in "${ALL_DOMAINS[@]}"; do
         mkdir -p "/var/www/${domain}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${domain}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${domain}" >> /etc/xray-deploy/managed-webroots.list
         chmod 755 "/var/www/${domain}"
     done
 
@@ -182,7 +186,7 @@ generate_trap_cert() {
 # ── 生成伪装站页面 ───────────────────────────────────────────
 generate_fake_site() {
     local dir="$1" domain="$2" protocol="$3"
-    # ⚠️ 防 set -u unbound：本函数可能由 sync（菜单 x 后置）路径调用，
+    # ⚠️ 防 set -u unbound：本函数可能由 sync（Xray 重新配置后置）路径调用，
     # 那时 HW_REGION 未必经 load_os_info 赋值；从 state 兜底，默认 eu。
     local HW_REGION="${HW_REGION:-$(get_state HW_REGION eu)}"
     # 只取前缀：na/xxx 和 na 均视为 na（回退页用）
@@ -500,8 +504,8 @@ log "${YELLOW}开始更新 Cloudflare IP 地址段...${NC}"
 get_cloudflare_ips() {
     local retries=3 delay=5
     for i in $(seq 1 "$retries"); do
-        CF_IPV4=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v4)
-        CF_IPV6=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v6)
+        CF_IPV4=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v4) || true
+        CF_IPV6=$(curl -fsSL --connect-timeout 10 --max-time 20 https://www.cloudflare.com/ips-v6) || true
         [[ -n "${CF_IPV4:-}" && -n "${CF_IPV6:-}" ]] && {
             log "成功获取 Cloudflare IP (第 $i 次)"
             return 0
@@ -604,11 +608,7 @@ SCRIPT_EOF
 setup_cf_ip_updater() {
     log_step "配置 Cloudflare IP 自动更新任务..."
 
-    cat > /etc/cron.weekly/update_cf_ip << 'CRON_EOF'
-#!/usr/bin/env bash
-/usr/local/bin/update_cf_ip.sh
-CRON_EOF
-    chmod +x /etc/cron.weekly/update_cf_ip
+    rm -f /etc/cron.weekly/update_cf_ip  # 旧版双份调度清理，只保留 crontab
 
     (crontab -l 2>/dev/null | grep -v "update_cf_ip.sh"; \
      echo "23 4 * * 0 /usr/local/bin/update_cf_ip.sh >/dev/null 2>&1") | crontab -
@@ -999,14 +999,12 @@ generate_sni_map() {
     #         否则 seen_sni 去重会把 8325 的 xhttp-reality 路由吞掉（节点不可达）。
     if _reality_slot_borrows_public xray-reality && [[ -n "${REALITY_SERVER_NAMES:-}" ]]; then
         [[ $had_output -eq 0 ]] && echo "        # -- Reality serverNames 全部路由到 8320 ---------------"
-        for sn in "${REALITY_SERVER_NAMES[@]}"; do
-            [[ -n "$sn" ]] || continue
-            # 保留给 xhttp-reality 的 SNI 不能被 8320 抢占
-            [[ "$sn" == "${XHTTP_REALITY_SNI:-}" || "$sn" == "${XHTTP_REALITY_DOMAIN:-}" ]] && continue
-            [[ -n "${seen_sni[$sn]:-}" ]] && continue
+        # 只路由 dest 本站（serverNames[0]，客户端实际发的 SNI），与 xray 生成对齐
+        sn="${REALITY_SERVER_NAMES[0]:-}"
+        if [[ -n "$sn" && "$sn" != "${XHTTP_REALITY_SNI:-}" && "$sn" != "${XHTTP_REALITY_DOMAIN:-}" && -z "${seen_sni[$sn]:-}" ]]; then
             echo "        ${sn}     127.0.0.1:8320;"
             seen_sni["$sn"]=1
-        done
+        fi
         had_output=1
     fi
 
@@ -1107,7 +1105,7 @@ generate_sni_map() {
 # state: DOH_DOMAIN（空 = 不启用）/ DOH_PATH（生成后保存）/
 #        DOMAIN_PROTO_<域> 的标签决定落点。
 # ⚠️ 本函数【只认 state，不提问】：域名/路径的问答在 modules/mosdns.sh 的
-# configure_doh_entry（主菜单 y「安装 mosdns-x」）—— DoH 入口的后端就是
+# configure_doh_entry（「协议服务 → mosdns-x → 安装」）—— DoH 入口的后端就是
 # mosdns-x，配入口属于装 mosdns-x 的一部分，不该长在「配置 Nginx」中间。
 #
 # DoH 候选域名与「能否共用」的判据见上面 _doh_domain_usable。
@@ -1197,7 +1195,7 @@ _doh_write_location_file() {
 # 两种落点共用本文件：
 #   · 独立落点（hysteria2 域 / 无协议的空闲域）→ conf.d/doh.conf 的 8410 vhost
 #   · 共用落点（xhttp / grpc / Reality 域）→ servers.conf 里对应协议的 vhost
-# 路径取自 state 的 DOH_PATH；换路径 = 主菜单 y 改完重跑。
+# 路径取自 state 的 DOH_PATH；换路径 = 「协议服务 → mosdns-x → 安装」改完重跑。
 # ===================================================================
 location = ${path} {
     # DoH 只需 GET/POST（RFC 8484）
@@ -1269,7 +1267,7 @@ ensure_doh_conf() {
     # 旧路由会让 443 一直被转到没人应答的 8410（同一类「静默少一条」故障）。
     if [[ "$mode" == "blocked" ]]; then
         log_error "DoH 落点 ${DOH_DOMAIN} 不可用：该域 TLS 由 AnyTLS/Naive 组件自己终结，nginx 挂不上 DoH"
-        log_error "  改选 xhttp/grpc/Reality 域，或一个没有被协议占用的空闲域（主菜单 y）"
+        log_error "  改选 xhttp/grpc/Reality 域，或一个没有被协议占用的空闲域（「协议服务 → mosdns-x → 安装」）"
         rm -f "$conf" /etc/nginx/doh_location.conf
         return 0
     fi
@@ -1287,7 +1285,7 @@ ensure_doh_conf() {
     # 这件事跟 Nginx 关系不大（用户原话：「这个设置不合理,应该列一个单独的选项」）。
     # 现在本函数只认 state：DOH_DOMAIN 为空 = 未启用，直接返回，不阻塞、不重写。
     if [[ -z "$DOH_DOMAIN" ]]; then
-        log_info "未启用 DoH 入口（启用/修改：主菜单 y「安装 mosdns-x」）"
+        log_info "未启用 DoH 入口（启用/修改：「协议服务 → mosdns-x → 安装」）"
         return 0
     fi
 
@@ -1326,7 +1324,7 @@ ensure_doh_conf() {
 # /etc/nginx/conf.d/doh.conf — DoH 入口（反代本机 mosdns-x）
 # 落点：独立（该域没有别的协议占 443）。由 install.sh 生成；
 # 内容一致时重复执行不会改写本文件。
-# 换域名/路径：主菜单 y「安装 mosdns-x」（它会先删本文件再重生成）。
+# 换域名/路径：「协议服务 → mosdns-x → 安装」（它会先删本文件再重生成）。
 # 443 路由在 nginx.conf 的 stream map 里指向 127.0.0.1:8410。
 # location 正文不在这里，见 /etc/nginx/doh_location.conf。
 # ===================================================================
@@ -1463,7 +1461,7 @@ verify_doh_entry() {
     case "$mode" in
         blocked)
             log_error "DoH 自检失败：${domain} 的 TLS 由 AnyTLS/Naive 组件自己终结，nginx 挂不上 DoH"
-            log_error "  换个落点域名：主菜单 y"
+            log_error "  换个落点域名：「协议服务 → mosdns-x → 安装」"
             return 1
             ;;
         standalone)
@@ -1524,12 +1522,12 @@ verify_doh_entry() {
     fi
 
     # 502/504 → SNI 路由通、TLS 通，只是后端没起。后端是 mosdns-x，由
-    # modules/mosdns.sh 安装（主菜单 y）。老机器上若 DoH 入口是手工配的、
+    # modules/mosdns.sh 安装（「协议服务 → mosdns-x → 安装」）。老机器上若 DoH 入口是手工配的、
     # 后端从未装过，这里也是同一副样子——故只告警不失败。
     if [[ "$code" == "502" || "$code" == "504" ]]; then
         log_warn "DoH 自检：入口已通，但后端 127.0.0.1:15353 无响应（HTTP ${code}）"
         log_warn "  后端是 mosdns-x：systemctl status mosdns 看是否在跑"
-        log_warn "  未安装/未运行 → 主菜单 y「安装 mosdns-x」"
+        log_warn "  未安装/未运行 → 「协议服务 → mosdns-x → 安装」"
         return 0
     fi
 
@@ -1598,7 +1596,7 @@ _purge_orphan_webroots() {
         [[ -n "$_d" ]] && _keep["$_d"]=1
     done
 
-    # 本次生成的配置仍在引用的目录
+    # 旧 servers.conf（mv 替换前）仍在引用的目录
     local _ref
     while read -r _ref; do
         [[ -n "$_ref" ]] && _keep["${_ref##*/}"]=1
@@ -1611,7 +1609,9 @@ _purge_orphan_webroots() {
         _name=$(basename "$_dir")
         [[ "$_name" == *.* ]] || continue           # 非域名目录不动
         [[ -n "${_keep[$_name]:-}" ]] && continue    # 表内或仍被引用
+        grep -qxF "${_dir%/}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || continue  # 只删脚本建的（列表在网站目录外，避免标记文件被 HTTP 访问成特征）
         rm -rf "$_dir"
+        sed -i "\|^${_dir%/}$|d" /etc/xray-deploy/managed-webroots.list 2>/dev/null || true
         log_info "已删除配置表不再引用的伪装站目录: /var/www/${_name}"
     done
 }
@@ -1667,7 +1667,7 @@ generate_http_redirect_conf() {
     # 何时清：等域名表重建后重跑本函数，会用新列表原子覆盖。
     if [[ -z "$_all_domain_names" ]]; then
         log_warn "ALL_DOMAINS 为空：本次不生成 http_redirect.conf（否则 server_name 为空会导致 nginx -t 失败）"
-        log_warn "  若本机确实配了域名，请到主菜单 5→1（或 5→3）重建派生；旧 http_redirect.conf 原样保留"
+        log_warn "  若本机确实配了域名，请到「域名与证书 → 申请证书/配置表 → 配置域名表」（或「刷新/修复域名协议分配」）重建派生；旧 http_redirect.conf 原样保留"
         return 0
     fi
 
@@ -1784,6 +1784,7 @@ generate_servers_conf() {
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${xhttp_root}"
 
         mkdir -p "/var/www/${XHTTP_DOMAIN}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${XHTTP_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${XHTTP_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${XHTTP_DOMAIN}" "${XHTTP_DOMAIN}" "xray-xhttp"
 
         # 同域名合并：xhttp 与 gRPC 共用同一域名时，gRPC location 并入此 server 块
@@ -2013,6 +2014,7 @@ CONF
 
         # webroot 模板照常生成（/_fake 内部路径用它；主站 location / 才跟随伪装类型）。
         mkdir -p "/var/www/${_hy2_domain}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${_hy2_domain}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${_hy2_domain}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${_hy2_domain}" "${_hy2_domain}" "hysteria2"
 
         # 按伪装类型生成 location / 的内容。
@@ -2077,6 +2079,7 @@ CONF
         [[ -z "$cert_path" ]] && cert_path="/etc/letsencrypt/live/${grpc_root}"
 
         mkdir -p "/var/www/${GRPC_DOMAIN}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${GRPC_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${GRPC_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${GRPC_DOMAIN}" "${GRPC_DOMAIN}" "xray-grpc"
 
         cat >> "$_out" << CONF
@@ -2218,6 +2221,7 @@ CONF
         # 落地站也要有自己的伪装站：按 (域名, 协议) 分配唯一模板
         if [[ -n "${_proto:-}" ]]; then
             mkdir -p "/var/www/${_dom}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${_dom}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${_dom}" >> /etc/xray-deploy/managed-webroots.list
             generate_fake_site "/var/www/${_dom}" "$_dom" "$_proto"
         fi
 
@@ -2270,6 +2274,7 @@ CONF
         [[ -z "$reality_cert_path" ]] && reality_cert_path="/etc/letsencrypt/live/${reality_root}"
 
         mkdir -p "/var/www/${REALITY_DOMAIN}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${REALITY_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${REALITY_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${REALITY_DOMAIN}" "${REALITY_DOMAIN}" "xray-reality"
 
         cat >> "$_out" << CONF
@@ -2315,6 +2320,7 @@ CONF
         [[ -z "$xhttp_reality_cert_path" ]] && xhttp_reality_cert_path="/etc/letsencrypt/live/${xhttp_reality_root}"
 
         mkdir -p "/var/www/${XHTTP_REALITY_DOMAIN}"
+        mkdir -p /etc/xray-deploy; grep -qxF "/var/www/${XHTTP_REALITY_DOMAIN}" /etc/xray-deploy/managed-webroots.list 2>/dev/null || echo "/var/www/${XHTTP_REALITY_DOMAIN}" >> /etc/xray-deploy/managed-webroots.list
         generate_fake_site "/var/www/${XHTTP_REALITY_DOMAIN}" "${XHTTP_REALITY_DOMAIN}" "xhttp-reality"
 
         cat >> "$_out" << CONF
@@ -2464,8 +2470,13 @@ nginx_config_restore() {
 reload_nginx() {
     log_step "验证 Nginx 配置..."
     if nginx -t 2>&1; then
-        systemctl restart nginx
-        log_info "Nginx 配置验证通过并已重启，资源限制已生效"
+        if [[ "${NGINX_LIMITS_CHANGED:-0}" == "1" ]] || ! systemctl is-active --quiet nginx; then
+            systemctl restart nginx
+            log_info "Nginx 配置验证通过并已重启（LimitNOFILE 变化或此前未运行）"
+        else
+            systemctl reload nginx
+            log_info "Nginx 配置验证通过并已 reload"
+        fi
     else
         log_error "Nginx 配置验证失败，请检查配置文件"
         nginx -t
@@ -2501,7 +2512,7 @@ run_nginx() {
     setup_cf_ip_updater
     run_cf_ip_updater
     # SELinux 策略收尾：nginx 配置已生成，重新发现端口并补全标签。
-    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部服务配完后由用户通过菜单 p 手动开）。
+    # 只做策略准备，不切换 Enforcing（Enforcing 只能在全部服务配完后由用户通过「系统准备 → SELinux 管理」手动开）。
     declare -F load_module >/dev/null 2>&1 && load_module system >/dev/null 2>&1 || true
     declare -F setup_selinux_policy >/dev/null 2>&1 && setup_selinux_policy || true
     log_info "========== Nginx 安装配置完成 =========="

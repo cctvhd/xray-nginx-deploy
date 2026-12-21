@@ -6,6 +6,11 @@
 
 remove_path_if_exists() {
     local target="$1"
+    case "$target" in
+        ""|/|*/|/var/www|/etc|/usr|/var|/usr/local|/home|/root)
+            log_error "拒绝删除危险路径: '${target}'"
+            return 1 ;;
+    esac
     if [[ -e "$target" || -L "$target" ]]; then
         rm -rf "$target"
         log_info "已删除: $target"
@@ -30,7 +35,6 @@ remove_package_if_possible() {
     if [[ "${OS_ID:-}" =~ ^(ubuntu|debian)$ ]] || command -v apt-get >/dev/null 2>&1; then
         apt-get purge -y "$pkg" >/dev/null 2>&1 || \
         apt-get remove -y "$pkg" >/dev/null 2>&1 || true
-        apt-get autoremove -y >/dev/null 2>&1 || true
     else
         dnf remove -y "$pkg" >/dev/null 2>&1 || \
         yum remove -y "$pkg" >/dev/null 2>&1 || true
@@ -43,11 +47,17 @@ get_saved_root_domains() {
 
     restore_domain_arrays
 
+    local _registry_domains=""
+    _registry_domains=$(get_state "DOMAIN_REGISTRY" "" 2>/dev/null | tr ',;' '  ')
     for domain in \
         "${XHTTP_DOMAIN:-}" \
         "${GRPC_DOMAIN:-}" \
         "${REALITY_DOMAIN:-}" \
+        "${XHTTP_REALITY_DOMAIN:-}" \
         "${ANYTLS_DOMAIN:-}" \
+        "${HYSTERIA2_DOMAIN:-}" \
+        "${NAIVE_DOMAIN:-}" \
+        $_registry_domains \
         "${ALL_DOMAINS[@]:-}"; do
         [[ -n "$domain" ]] || continue
         root=$(echo "$domain" | awk -F. 'NF >= 2 {print $(NF-1)"."$NF}')
@@ -93,20 +103,7 @@ reset_mosdns_state() {
 
 reset_cert_state() {
     # 二次确认（2026-10-02 规则 1 配套）：本函数清空**域名分配族**，清完即空。
-    echo ""
-    log_warn "即将清空 state 中的域名分配族（4 类）："
-    log_warn "  · DOMAIN_REGISTRY / DOMAIN_MODE_* / DOMAIN_PROTO_*（注册表与协议标签）"
-    log_warn "  · DOMAIN_PRIMARY_*（9 个主槽位键）"
-    log_warn "  · *_DOMAIN（XHTTP/GRPC/REALITY/XHTTP_REALITY/ANYTLS/HYSTERIA2/NAIVE）"
-    log_warn "  · ALL_DOMAINS / CDN_DOMAINS / DIRECT_DOMAINS"
-    log_warn "⚠️ 清空后**不会自动重建**（规则 1：脚本任何路径都不得自动改域名分配）；"
-    log_warn "   要恢复请到主菜单 5→1 重新跑一次配置表编辑器。"
-    local _uc_ok2
-    read -rp "确认清空域名分配？输 yes 继续 [y/N]: " _uc_ok2
-    if [[ "$_uc_ok2" != "yes" ]]; then
-        log_info "已取消域名分配清空（其余清理不受影响）"
-        return 0
-    fi
+    # 确认已在 cleanup_cert_module 做过（只确认一次）
     save_state "XHTTP_DOMAIN" ""
     save_state "GRPC_DOMAIN" ""
     save_state "REALITY_DOMAIN" ""
@@ -132,6 +129,7 @@ reset_cert_state() {
     if [[ -n "${STATE_FILE:-}" && -f "${STATE_FILE}" ]]; then
         sed -i '/^DOMAIN_MODE_/d' "${STATE_FILE}"
         sed -i '/^DOMAIN_PROTO_/d' "${STATE_FILE}"
+        sed -i '/^CERT_PATH_/d' "${STATE_FILE}"
     fi
     save_state "INST_CERT" "0"
 }
@@ -144,7 +142,9 @@ reset_xray_state() {
     save_state "XHTTP_REALITY_PRIVATE_KEY" ""
     save_state "REALITY_DEST" ""
     save_state "REALITY_SNI" ""
-    save_state "REALITY_SHORT_ID" ""
+    save_state "REALITY_SHORT_IDS" ""
+    save_state "VLESS_ENC_SEED" ""
+    save_state "VLESS_ENC_CLIENT" ""
     save_state "REALITY_SPIDER_X" ""
     save_state "XHTTP_REALITY_SNI" ""
     save_state "INST_XRAY" "0"
@@ -163,11 +163,19 @@ reset_hysteria2_state() {
 
 reset_naive_state() {
     save_state "INST_NAIVE" "0"
+    save_state "NAIVE_USER" ""
+    save_state "NAIVE_PASS" ""
+    save_state "NAIVE_PROBE_LINK" ""
+    save_state "NAIVE_PREBUILT_TAG" ""
 }
 
 reset_warp_state() {
     save_state "INST_WARP" "0"
     save_state "CONF_WARP" "0"
+    local _k
+    for _k in WGCF_PRIVATE_KEY WGCF_PEER_PUBKEY WGCF_ADDRESS WGCF_ENDPOINT WGCF_ENDPOINT_HOST WGCF_ENDPOINT_PORT; do
+        save_state "$_k" ""
+    done
 }
 
 reset_firewall_state() {
@@ -289,9 +297,14 @@ cleanup_nginx_module() {
     remove_path_if_exists "/var/log/nginx"
     remove_path_if_exists "/var/cache/nginx"
     remove_path_if_exists "/var/www/html"
-    for domain in "${ALL_DOMAINS[@]:-}"; do
-        remove_path_if_exists "/var/www/${domain}"
-    done
+    if [[ -f /etc/xray-deploy/managed-webroots.list ]]; then
+        local _wr
+        while IFS= read -r _wr; do
+            [[ -n "$_wr" ]] || continue
+            remove_path_if_exists "$_wr"
+        done < /etc/xray-deploy/managed-webroots.list
+        remove_path_if_exists "/etc/xray-deploy/managed-webroots.list"
+    fi
 
     remove_package_if_possible "nginx"
 
@@ -350,7 +363,7 @@ cleanup_cert_module() {
     save_state "CONF_SINGBOX" "0"
     reset_cert_state
     log_info "证书模块清理完成"
-    log_warn "域名分配已清空且**不会自动重建**（规则 1）：如需重新配置，请到主菜单 5→1 跑一次配置表编辑器"
+    log_warn "域名分配已清空且**不会自动重建**（规则 1）：如需重新配置，请到「域名与证书 → 申请证书/配置表 → 配置域名表」跑一次配置表编辑器"
 }
 
 cleanup_xray_module() {
@@ -368,7 +381,6 @@ cleanup_xray_module() {
     remove_path_if_exists "/etc/systemd/system/xray@.service"
     remove_path_if_exists "/usr/bin/xray"
 
-    sysctl --system >/dev/null 2>&1 || true
     systemctl daemon-reload >/dev/null 2>&1 || true
 
     reset_xray_state
@@ -402,7 +414,17 @@ cleanup_hysteria2_module() {
 
     systemctl disable --now hysteria-server.service >/dev/null 2>&1 || true
 
-    bash <(curl -fsSL https://get.hy2.sh/) --remove
+    local _s
+    _s=$(curl -fsSL https://get.hy2.sh/) || { log_error "下载 Hysteria2 官方脚本失败"; return 1; }
+    bash -c "$_s" @ --remove
+    # 官方 --remove 只删二进制+systemd，不删配置目录（已核对官方脚本 perform_remove）
+    remove_path_if_exists "/etc/hysteria"
+    remove_path_if_exists "/etc/systemd/system/hysteria-server.service.d"
+    remove_path_if_exists "/etc/sysctl.d/99-zz-hysteria.conf"
+    remove_path_if_exists "/var/lib/hysteria"
+    remove_path_if_exists "/etc/letsencrypt/renewal-hooks/deploy/hysteria-cert.sh"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    sysctl --system >/dev/null 2>&1 || true
 
     reset_hysteria2_state
     log_info "Hysteria2 清理完成"
@@ -417,6 +439,7 @@ cleanup_naive_module() {
     remove_path_if_exists "/etc/caddy-naive"
     remove_path_if_exists "/var/lib/caddy-naive"
     remove_path_if_exists "/etc/systemd/system/caddy-naive.service"
+    remove_path_if_exists "/etc/letsencrypt/renewal-hooks/deploy/naive-cert.sh"
     # 删除专用用户（如存在）
     id -u caddy-naive &>/dev/null && userdel caddy-naive 2>/dev/null || true
 
@@ -453,7 +476,18 @@ cleanup_mosdns_module() {
     # 才会消失（servers.conf 里的 include 指向已删文件 → nginx -t 会直接报错，
     # 所以这里必须提示得明确些）。
     remove_path_if_exists "/etc/nginx/conf.d/doh.conf"
-    remove_path_if_exists "/etc/nginx/doh_location.conf"
+    # doh_location.conf 不删：写空注释文件保 include 有效
+    if [[ -d /etc/nginx ]]; then
+        echo "# mosdns-x 已卸载，DoH location 已清空" > /etc/nginx/doh_location.conf
+    fi
+    if command -v nginx >/dev/null 2>&1; then
+        if nginx -t >/dev/null 2>&1; then
+            systemctl reload nginx >/dev/null 2>&1 || true
+        else
+            log_error "nginx -t 失败，DoH 入口删除后配置有问题，请检查 nginx 配置"
+            nginx -t || true
+        fi
+    fi
     if [[ -n "$(get_state 'DOH_DOMAIN' '')" ]]; then
         log_warn "DoH 入口已删除，但 nginx 现有配置里可能还留着它的路由/include"
         log_warn "  重跑一次「配置 Nginx」即可清掉（该域会回到协议自己/伪装站）"
@@ -466,24 +500,12 @@ cleanup_mosdns_module() {
 }
 
 cleanup_warp_module() {
-    log_step "清理 Cloudflare WARP..."
+    log_step "清理 WARP (wgcf)..."
 
-    load_os_info
-    warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
-    systemctl disable --now warp-svc >/dev/null 2>&1 || true
-
-    remove_package_if_possible "cloudflare-warp"
-
-    if [[ "${OS_ID:-}" =~ ^(ubuntu|debian)$ ]] || command -v apt-get >/dev/null 2>&1; then
-        remove_path_if_exists "/etc/apt/sources.list.d/cloudflare-client.list"
-        remove_path_if_exists "/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg"
-    else
-        remove_path_if_exists "/etc/yum.repos.d/cloudflare-warp.repo"
-    fi
-
-    remove_path_if_exists "/var/lib/cloudflare-warp"
+    remove_path_if_exists "/usr/local/bin/wgcf"
+    remove_path_if_exists "/etc/wgcf"
     reset_warp_state
-    log_info "Cloudflare WARP 清理完成"
+    log_info "WARP 清理完成"
 }
 
 cleanup_crowdsec_module() {
@@ -528,7 +550,7 @@ cleanup_firewall_module() {
     fi
 
     systemctl disable --now nftables >/dev/null 2>&1 || true
-    nft flush ruleset >/dev/null 2>&1 || true
+    nft delete table inet filter >/dev/null 2>&1 || true
 
     remove_path_if_exists "$config"
     # 清理自动备份：config.bak.<ts>
@@ -559,5 +581,5 @@ cleanup_all_modules() {
     rmdir "$STATE_DIR" 2>/dev/null || true
     log_info "全部模块清理完成"
     log_warn "state 已删除：域名分配**清完即空、不会自动重建**（规则 1）"
-    log_warn "  如需重新配置，请到主菜单 5→1 跑一次配置表编辑器（表文件在 ${STATE_DIR:-/etc/xray-deploy}/.config.tsv）"
+    log_warn "  如需重新配置，请到「域名与证书 → 申请证书/配置表 → 配置域名表」跑一次配置表编辑器（表文件在 ${STATE_DIR:-/etc/xray-deploy}/.config.tsv）"
 }

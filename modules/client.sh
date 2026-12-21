@@ -18,7 +18,8 @@ load_existing_params() {
     REALITY_SNI=$(get_state "REALITY_SNI")
     REALITY_DEST=$(get_state "REALITY_DEST")
     XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI")
-    REALITY_SHORT_ID=$(get_state "REALITY_SHORT_ID")
+    REALITY_SHORT_ID=$(get_state "REALITY_SHORT_IDS" | awk '{print $1}')
+    [[ -n "$REALITY_SHORT_ID" ]] || REALITY_SHORT_ID=$(get_state "REALITY_SHORT_ID")
     REALITY_SPIDER_X=$(get_state "REALITY_SPIDER_X")
     ANYTLS_DOMAIN=$(get_state "ANYTLS_DOMAIN")
     SINGBOX_PASSWORD=$(get_state "SINGBOX_PASSWORD")
@@ -112,12 +113,7 @@ for inb in c['inbounds']:
             fi
         fi
 
-        # gRPC 域名从 nginx 配置读取
-        if [[ -z "${GRPC_DOMAIN:-}" ]]; then
-            GRPC_DOMAIN=$(grep -oP 'server_name\s+\K\S+' \
-                /etc/nginx/conf.d/servers.conf 2>/dev/null | \
-                grep -v "^\." | sed -n '2p' | tr -d ';' || true)
-        fi
+        [[ -n "${GRPC_DOMAIN:-}" ]] || log_warn "GRPC_DOMAIN 未配置，请先到「域名与证书 → 申请证书/配置表」配置域名表"
     fi
 
     # 从 sing-box config 读取参数
@@ -143,7 +139,7 @@ for inb in c['inbounds']:
 " 2>/dev/null || echo "")
     fi
 
-    XHTTP_PADDING="${XHTTP_PADDING:-100-300}"
+    XHTTP_PADDING="${XHTTP_PADDING:-100-1000}"
 
     # 客户端 XHTTP Extra（集中生成，两个 xhttp 节点共用）：
     #   xPaddingBytes 与服务端 live 配置同步（服务端 extra 里客户端有意义的只有这一项；
@@ -178,10 +174,10 @@ for obj in (cdn, real):
 " 2>/dev/null || true)
     if [[ -z "${XHTTP_EXTRA_CDN_ENC:-}" ]]; then
         # python 失败时的兜底（padding 取默认值）
-        XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-300"}'
-        XHTTP_EXTRA_CDN_ENC='%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%20%2216-32%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%2C%0A%20%20%22xPaddingBytes%22%3A%20%22100-300%22%0A%7D'
-        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-300","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
-        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-300%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D'
+        XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConcurrency":"16-32","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30},"xPaddingBytes":"100-1000"}'
+        XHTTP_EXTRA_CDN_ENC='%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%20%2216-32%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%2C%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%0A%7D'
+        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-1000","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
+        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D'
     fi
 
     # CDN 节点分享链接的 encryption 参数（字符均为 URI 安全字符，无需编码）
@@ -207,9 +203,9 @@ gen_xhttp_url() {
 
     local path_encoded
     path_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${XHTTP_PATH}'))
-" 2>/dev/null || echo "${XHTTP_PATH}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$XHTTP_PATH" 2>/dev/null || echo "${XHTTP_PATH}")
 
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
@@ -268,6 +264,11 @@ _reality_slot_borrows_public() {
 
 # ── 生成 VLESS-XHTTP-REALITY 直连节点链接 ────────────────────
 gen_xhttp_reality_url() {
+    if [[ -z "${XHTTP_REALITY_PUBLIC_KEY:-}" ]]; then
+        log_error "XHTTP_REALITY_PUBLIC_KEY 为空，跳过 vless-xhttp-reality 节点"
+        XHTTP_REALITY_URL=""
+        return
+    fi
     # 地址与 SNI 解耦：分配了自有域就拿它当**连接地址**（客户端支持域名当地址），
     # SNI 则由 SNI 来源决定 —— 自建=该自有域，借公共=所选公共大站。
     # 旧代码把「sni」直接绑在域名上，于是「地址用自有域 + SNI 借公共」没法表达。
@@ -283,9 +284,9 @@ gen_xhttp_reality_url() {
 
     local path_encoded reality_host _hn
     path_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${XHTTP_PATH}'))
-" 2>/dev/null || echo "${XHTTP_PATH}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$XHTTP_PATH" 2>/dev/null || echo "${XHTTP_PATH}")
 
     # 连接地址：自有直连域（支持双栈）优先，退到直连域/AnyTLS 域/服务器 IP；
     # 公共 SNI 从不作连接地址（它不属于本机，解析到的是别人家）。
@@ -304,7 +305,7 @@ path=${path_encoded}\
 &type=xhttp\
 &encryption=none\
 &fp=chrome\
-&pbk=${XHTTP_REALITY_PUBLIC_KEY:-${XRAY_PUBLIC_KEY}}\
+&pbk=${XHTTP_REALITY_PUBLIC_KEY}\
 &sid=${REALITY_SHORT_ID}\
 &security=reality\
 &sni=${_xhttp_r_sni}\
@@ -332,9 +333,9 @@ gen_reality_url() {
 
     local spider_encoded
     spider_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${REALITY_SPIDER_X:-/api/health}'))
-" 2>/dev/null || echo "%2Fapi%2Fhealth")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1]))
+" "${REALITY_SPIDER_X:-/api/health}" 2>/dev/null || echo "%2Fapi%2Fhealth")
 
     # 优先用自有直连域名（支持双栈），不使用公共 SNI 作连接地址
     # 规则 2：连接地址 = 配置表第 4 行分配给本槽的域名；无则回退服务器 IP
@@ -366,15 +367,11 @@ gen_anytls_url() {
         return
     fi
 
-    if [[ "${SINGBOX_PASSWORD}" == *"#"* || "${SINGBOX_PASSWORD}" == *"?"* || "${SINGBOX_PASSWORD}" == *"&"* ]]; then
-        log_warn "AnyTLS 密码包含 URI 保留字符，若客户端导入失败请直接使用输出文件中的原始密码"
-    fi
-
     local password_encoded
     password_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${SINGBOX_PASSWORD}', safe=''))
-" 2>/dev/null || echo "${SINGBOX_PASSWORD}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$SINGBOX_PASSWORD" 2>/dev/null || echo "${SINGBOX_PASSWORD}")
 
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
@@ -394,14 +391,14 @@ gen_hysteria2_url() {
 
     local password_encoded
     password_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${HYSTERIA2_PASSWORD}', safe=''))
-" 2>/dev/null || echo "${HYSTERIA2_PASSWORD}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$HYSTERIA2_PASSWORD" 2>/dev/null || echo "${HYSTERIA2_PASSWORD}")
     local obfs_password_encoded
     obfs_password_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${HYSTERIA2_OBFS_PASSWORD}', safe=''))
-" 2>/dev/null || echo "${HYSTERIA2_OBFS_PASSWORD}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$HYSTERIA2_OBFS_PASSWORD" 2>/dev/null || echo "${HYSTERIA2_OBFS_PASSWORD}")
 
     local extra_params="sni=${HYSTERIA2_DOMAIN}&insecure=0"
     [[ -n "${HYSTERIA2_PH_START:-}" && -n "${HYSTERIA2_PH_END:-}" ]] && extra_params+="&mport=${HYSTERIA2_PH_START}-${HYSTERIA2_PH_END}"
@@ -444,7 +441,7 @@ print(urllib.parse.quote(os.environ['ECH_CFG'], safe=''))
     fi
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
-    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:443?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('hysteria2-${_hn}'))" 2>/dev/null || echo "hysteria2-${_hn}")"
+    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('hysteria2-${_hn}'))" 2>/dev/null || echo "hysteria2-${_hn}")"
 }
 
 # ── 生成 NaiveProxy 节点链接 ───────────────────────────────────
@@ -455,9 +452,9 @@ gen_naive_url() {
 
     local pass_encoded
     pass_encoded=$(python3 -c "
-import urllib.parse
-print(urllib.parse.quote('${NAIVE_PASS}', safe=''))
-" 2>/dev/null || echo "${NAIVE_PASS}")
+import sys, urllib.parse
+print(urllib.parse.quote(sys.argv[1], safe=''))
+" "$NAIVE_PASS" 2>/dev/null || echo "${NAIVE_PASS}")
 
     local naive_params="padding=true"
     [[ -n "${NAIVE_PROBE_LINK:-}" ]] && naive_params+="&probe-resistance=${NAIVE_PROBE_LINK}.${NAIVE_DOMAIN}"
@@ -475,7 +472,7 @@ write_subscription_file() {
 
     SUBSCRIPTION_URL=""
     if [[ -z "${sub_domain}" ]]; then
-        return
+        return 2
     fi
 
     machine_name=$(hostname -s 2>/dev/null || echo "server")
@@ -489,7 +486,7 @@ write_subscription_file() {
         save_state "SUBSCRIPTION_PATH" "${SUBSCRIPTION_PATH}"
     fi
 
-    mkdir -p "$sub_dir"
+    mkdir -p "$sub_dir" || return 1
     # 清理旧位置（之前错误地写到 /var/www/html/）
     if [[ "$sub_dir" != "/var/www/html" ]]; then
         rm -f "/var/www/html${SUBSCRIPTION_PATH}" 2>/dev/null || true
@@ -509,7 +506,8 @@ write_subscription_file() {
 
     if [[ ! -s "$tmp_links" ]]; then
         rm -f "$tmp_links"
-        return
+        log_error "没有生成任何节点链接，订阅文件未写入"
+        return 1
     fi
 
     # 凭据轮换后旧订阅已失效：写新订阅前清掉同 webroot 同前缀的历史 sub-*，
@@ -518,9 +516,9 @@ write_subscription_file() {
     find "$sub_dir" -maxdepth 1 -type f -name "sub-${sub_name}-*" \
         ! -name "$(basename "$sub_file")" -delete 2>/dev/null || true
 
-    base64 -w 0 "$tmp_links" > "$sub_file"
+    base64 -w 0 "$tmp_links" > "$sub_file" || { rm -f "$tmp_links"; return 1; }
     echo >> "$sub_file"
-    chmod 644 "$sub_file"
+    chmod 644 "$sub_file" || return 1
     rm -f "$tmp_links"
 
     SUBSCRIPTION_URL="https://${sub_domain}${SUBSCRIPTION_PATH}"
@@ -544,6 +542,7 @@ show_client_links() {
         echo "# ============================================================"
         echo ""
     } > "$output_file"
+    chmod 600 "$output_file"
 
     if [[ -n "${SUBSCRIPTION_URL:-}" ]]; then
         echo -e "${GREEN}[订阅链接: ${SUBSCRIPTION_NAME}]${NC}"
@@ -633,7 +632,7 @@ show_client_links() {
     if [[ -n "${HYSTERIA2_URL:-}" ]]; then
         echo -e "${GREEN}[Hysteria2]${NC}"
         echo "$HYSTERIA2_URL"
-        echo -e "  服务器: ${HYSTERIA2_DOMAIN}:443"
+        echo -e "  服务器: ${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)"
         echo -e "  密码:   ${HYSTERIA2_PASSWORD}"
         echo -e "  SNI:    ${HYSTERIA2_DOMAIN}"
         echo -e "  协议:   UDP"
@@ -720,7 +719,7 @@ check_subscription_consistency() {
     local deployed_uuid
     deployed_uuid=$(grep -oP '"id":\s*"\K[^"]+' /usr/local/etc/xray/config.json 2>/dev/null | head -1 || true)
     if [[ -n "${deployed_uuid}" && "${XRAY_UUID}" != "${deployed_uuid}" ]]; then
-        log_warn "state XRAY_UUID(${XRAY_UUID}) 与已部署 xray config(${deployed_uuid}) 不一致！生成链接可能仍连不上。"
+        log_warn "state XRAY_UUID(${XRAY_UUID:0:8}…) 与已部署 xray config(${deployed_uuid:0:8}…) 不一致！生成链接可能仍连不上。"
     fi
 
     # 2) 已发布订阅 与 state（检测 webroot 残留旧订阅）
@@ -729,7 +728,7 @@ check_subscription_consistency() {
     local published_uuid
     published_uuid=$(base64 -d "$sub_file" 2>/dev/null | grep -oP 'vless://\K[0-9a-fA-F-]{36}' | head -1 || true)
     if [[ -n "${published_uuid}" && "${published_uuid}" != "${XRAY_UUID}" ]]; then
-        log_warn "已发布订阅携带旧凭据 UUID ${published_uuid}，当前凭据为 ${XRAY_UUID}。"
+        log_warn "已发布订阅携带旧凭据 UUID ${published_uuid:0:8}…，当前凭据为 ${XRAY_UUID:0:8}…。"
         log_warn "将在同一订阅 URL 覆盖为当前凭据——请让客户端【重新拉取】订阅！"
     else
         log_info "订阅自检通过：已发布订阅凭据与当前凭据一致 (UUID ${XRAY_UUID:0:8}…)。"
@@ -749,7 +748,14 @@ run_client() {
     gen_anytls_url
     gen_hysteria2_url
     gen_naive_url
-    write_subscription_file
+    # || 捕获返回值：非菜单路径（如级联重建）set -e 生效时，
+    # 裸调用返回 2（无 CDN 域）会在下一行前直接退出。
+    local _sub_rc=0
+    write_subscription_file || _sub_rc=$?
     show_client_links
     log_info "========== 客户端链接生成完成 =========="
+    # rc=2 表示无 CDN 域、订阅不适用，不算失败；rc=1 必须传播，
+    # 否则凭据重置会误清 CREDENTIAL_RESET_INCOMPLETE 标记。
+    [[ $_sub_rc -eq 1 ]] && return 1
+    return 0
 }

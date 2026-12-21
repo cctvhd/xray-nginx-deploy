@@ -26,7 +26,6 @@ cleanup_old_warp() {
     # ID_LIKE 衍生系统也能命中 rpm 清理，避免漏分支。
     if command -v apt-get >/dev/null 2>&1; then
         apt-get remove -y --purge cloudflare-warp >/dev/null 2>&1 || true
-        apt-get autoremove -y >/dev/null 2>&1 || true
         rm -f /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
         rm -f /etc/apt/sources.list.d/cloudflare-client.list
     else
@@ -82,8 +81,21 @@ install_wgcf() {
         exit 1
     fi
 
-    curl -fsSL "${download_url}" -o /usr/local/bin/wgcf
-    chmod +x /usr/local/bin/wgcf
+    # 下载到临时文件并用同 release 的 checksums.txt 校验 sha256 后再安装
+    local _tmp_wgcf _checksums_url _expected _actual
+    _tmp_wgcf=$(mktemp)
+    _checksums_url="${download_url%/*}/checksums.txt"
+    curl -fsSL "${download_url}" -o "${_tmp_wgcf}"
+    _expected=$(curl -fsSL "${_checksums_url}" | awk -v f="${download_url##*/}" '$2 == f {print $1}')
+    _actual=$(sha256sum "${_tmp_wgcf}" | awk '{print $1}')
+    if [[ -z "${_expected}" || "${_expected}" != "${_actual}" ]]; then
+        log_error "wgcf sha256 校验失败（期望 ${_expected:-无}，实际 ${_actual}），已中止安装"
+        rm -f "${_tmp_wgcf}"
+        exit 1
+    fi
+    log_info "wgcf sha256 校验通过"
+    install -m 755 "${_tmp_wgcf}" /usr/local/bin/wgcf
+    rm -f "${_tmp_wgcf}"
 
     if ! command -v wgcf &>/dev/null; then
         log_error "wgcf 安装失败"
@@ -145,7 +157,7 @@ parse_wgcf_credentials() {
         exit 1
     fi
 
-    log_info "PrivateKey : ${WGCF_PRIVATE_KEY}"
+    log_info "PrivateKey : ${WGCF_PRIVATE_KEY:0:6}***（已打码）"
     log_info "PeerPubKey : ${WGCF_PEER_PUBKEY}"
     log_info "Address    : ${WGCF_ADDRESS}"
     log_info "Endpoint   : ${WGCF_ENDPOINT}"
@@ -167,7 +179,7 @@ run_warp() {
     log_info "凭证将由 Xray / Sing-Box 内嵌 wireguard 出站直接使用"
     log_info "无需额外代理进程，内存占用大幅降低"
     echo ""
-    log_info "  PrivateKey : ${WGCF_PRIVATE_KEY}"
+    log_info "  PrivateKey : ${WGCF_PRIVATE_KEY:0:6}***（已打码）"
     log_info "  PeerPubKey : ${WGCF_PEER_PUBKEY}"
     log_info "  Address    : ${WGCF_ADDRESS}"
     log_info "  Endpoint   : ${WGCF_ENDPOINT}"

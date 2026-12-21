@@ -40,7 +40,8 @@ https://deb.sagernet.org/ * *" \
             fi
 
             apt-get update -y >/dev/null 2>&1
-            apt-get install -y sing-box >/dev/null 2>&1
+            local _apt_out
+            _apt_out=$(apt-get install -y sing-box 2>&1) || { echo "$_apt_out" | tail -20; }
             ;;
 
         centos|rhel|rocky|almalinux|fedora)
@@ -53,7 +54,8 @@ https://deb.sagernet.org/ * *" \
                     -o /etc/yum.repos.d/sing-box.repo
             }
 
-            dnf install -y sing-box >/dev/null 2>&1
+            local _dnf_out
+            _dnf_out=$(dnf install -y sing-box 2>&1) || { echo "$_dnf_out" | tail -20; }
             ;;
 
         *)
@@ -92,12 +94,6 @@ generate_singbox_params() {
     fi
     save_state "SINGBOX_PASSWORD" "${SINGBOX_PASSWORD}"
 
-    log_info "AnyTLS 密码: ${SINGBOX_PASSWORD}"
-    if [[ "${SINGBOX_PASSWORD}" == *"#"* || \
-          "${SINGBOX_PASSWORD}" == *"?"* || \
-          "${SINGBOX_PASSWORD}" == *"&"* ]]; then
-        log_warn "当前 AnyTLS 密码包含 URI 保留字符，部分客户端导入链接时可能需要手动填写原始密码"
-    fi
 }
 
 # ── 收集 AnyTLS 参数 ─────────────────────────────────────────
@@ -107,7 +103,7 @@ collect_singbox_params() {
     echo ""
 
     if [[ -z "${ANYTLS_DOMAIN:-}" ]]; then
-        log_error "AnyTLS 域名未配置，请先执行步骤 4（SSL 证书）添加域名并分配协议"
+        log_error "AnyTLS 域名未配置，请先执行「域名与证书 → 申请证书/配置表」添加域名并分配协议"
         exit 1
     fi
     log_info "AnyTLS 域名: ${ANYTLS_DOMAIN}"
@@ -115,7 +111,12 @@ collect_singbox_params() {
     local root_domain
     root_domain=$(echo "$ANYTLS_DOMAIN" | awk -F. '{print $(NF-1)"."$NF}')
 
-    if [[ -f "/etc/letsencrypt/live/${ANYTLS_DOMAIN}/fullchain.pem" ]]; then
+    local _cert_state
+    _cert_state=$(get_state "CERT_PATH_${root_domain//./_}" "")
+    if [[ -n "$_cert_state" && -f "${_cert_state}/fullchain.pem" ]]; then
+        SINGBOX_CERT="${_cert_state}/fullchain.pem"
+        SINGBOX_KEY="${_cert_state}/privkey.pem"
+    elif [[ -f "/etc/letsencrypt/live/${ANYTLS_DOMAIN}/fullchain.pem" ]]; then
         SINGBOX_CERT="/etc/letsencrypt/live/${ANYTLS_DOMAIN}/fullchain.pem"
         SINGBOX_KEY="/etc/letsencrypt/live/${ANYTLS_DOMAIN}/privkey.pem"
     elif [[ -f "/etc/letsencrypt/live/${root_domain}/fullchain.pem" ]]; then
@@ -127,6 +128,11 @@ collect_singbox_params() {
         read -rp "私钥路径 privkey.pem:   " SINGBOX_KEY
     fi
 
+    if [[ -f "$SINGBOX_CERT" ]] && ! openssl x509 -in "$SINGBOX_CERT" -noout -checkhost "$ANYTLS_DOMAIN" >/dev/null 2>&1; then
+        log_error "证书不覆盖 AnyTLS 域名: ${SINGBOX_CERT}"
+        log_error "证书实际覆盖: $(openssl x509 -in "$SINGBOX_CERT" -noout -ext subjectAltName 2>/dev/null | tail -1 | sed 's/^ *//')"
+        return 1
+    fi
     log_info "证书路径: ${SINGBOX_CERT}"
 }
 
@@ -173,7 +179,7 @@ generate_singbox_config() {
     log_step "生成 Sing-Box 配置文件..."
 
     local warp_endpoint dns_strategy
-    warp_endpoint=$(_build_warp_endpoint_json_sb)
+    warp_endpoint=$(_build_warp_endpoint_json_sb) || return 1
 
     # ── 屏蔽域名（PT 站等）──────────────────────────────────────
     # 三处同源：modules/xray.sh / 本文件 / modules/hysteria2.sh —— 改要一起改。
@@ -196,7 +202,8 @@ generate_singbox_config() {
         dns_strategy="prefer_ipv4"
     fi
 
-    cat > /etc/sing-box/config.json << CONF
+    local _tmp_dir; _tmp_dir=$(mktemp -d)
+    cat > "${_tmp_dir}/config.json" << CONF
 {
   "log": {
     "level":     "warn",
@@ -328,6 +335,21 @@ ${blocked_domains_rule}
 }
 CONF
 
+    if command -v sing-box >/dev/null 2>&1 && ! sing-box check -c "${_tmp_dir}/config.json" >/dev/null 2>&1; then
+        log_error "Sing-Box 临时配置校验失败，拒绝生效（旧配置未动）"
+        sing-box check -c "${_tmp_dir}/config.json" || true
+        rm -rf "$_tmp_dir"
+        return 1
+    fi
+    mkdir -p /etc/sing-box
+    if [[ -f /etc/sing-box/config.json ]]; then
+        cp -a /etc/sing-box/config.json /etc/sing-box/config.json.bak
+        chmod --reference=/etc/sing-box/config.json "${_tmp_dir}/config.json" 2>/dev/null || true
+        chown --reference=/etc/sing-box/config.json "${_tmp_dir}/config.json" 2>/dev/null || true
+    fi
+    mv "${_tmp_dir}/config.json" /etc/sing-box/config.json
+    rm -rf "$_tmp_dir"
+
     log_info "Sing-Box 配置文件生成完成"
 }
 
@@ -346,8 +368,21 @@ start_singbox() {
     sleep 2
     if systemctl is-active --quiet sing-box; then
         log_info "Sing-Box 服务启动成功"
+    elif [[ -f /etc/sing-box/config.json.bak ]]; then
+        log_warn "Sing-Box 启动失败，还原备份配置重试..."
+        cp -a /etc/sing-box/config.json.bak /etc/sing-box/config.json
+        systemctl restart sing-box
+        sleep 2
+        if systemctl is-active --quiet sing-box; then
+            log_warn "已还原旧配置并启动成功（新配置未生效，请检查）"
+            return 1
+        fi
+        log_error "还原旧配置后仍启动失败，查看日志："
+        journalctl -u sing-box -n 20 --no-pager
+        exit 1
     else
         log_error "Sing-Box 服务启动失败，查看日志："
+        log_warn "如果是首次安装，可能是无法访问 GitHub 下载 rule_set"
         journalctl -u sing-box -n 20 --no-pager
         exit 1
     fi
@@ -356,11 +391,11 @@ start_singbox() {
 # ── 模块入口 ─────────────────────────────────────────────────
 run_singbox() {
     log_step "========== Sing-Box 安装配置 =========="
-    install_singbox
+    install_singbox || return 1
     generate_singbox_params
-    collect_singbox_params
-    generate_singbox_config
-    start_singbox
+    collect_singbox_params || return 1
+    generate_singbox_config || return 1
+    start_singbox || return 1
     log_info "========== Sing-Box 安装配置完成 =========="
     echo ""
     log_info "关键参数（请保存）："
@@ -369,6 +404,6 @@ run_singbox() {
     echo "  监听端口:     8330 (nginx → 127.0.0.1:8330)"
 
     local anytls_pass_encoded
-    anytls_pass_encoded=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${SINGBOX_PASSWORD}', safe=''))" 2>/dev/null || echo "${SINGBOX_PASSWORD}")
+    anytls_pass_encoded=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$SINGBOX_PASSWORD" 2>/dev/null || echo "${SINGBOX_PASSWORD}")
     log_info "链接：     anytls://${anytls_pass_encoded}@${ANYTLS_DOMAIN}:443?security=tls&sni=${ANYTLS_DOMAIN}&alpn=h2&insecure=0#AnyTLS-${ANYTLS_DOMAIN}"
 }

@@ -12,7 +12,9 @@
 install_xray() {
     log_step "安装 Xray（官方脚本）..."
 
-    bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
+    local _s
+    _s=$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh) || { log_error "下载 Xray 安装脚本失败"; return 1; }
+    bash -c "$_s" @ install
 
     if ! command -v xray &>/dev/null; then
         log_error "Xray 安装失败"
@@ -269,7 +271,7 @@ reality_untag_self_domain() {
 #   · tag=xhttp-reality 时，domain 不得 == REALITY_DOMAIN 且不得已带 xray-reality 标签
 #     （两 reality 节点 SNI 互斥，generate_sni_map 会静默丢 8325）
 #   · tag=xray-reality  时，domain 不得 == XHTTP_REALITY_DOMAIN 且不得已带 xhttp-reality 标签
-#   · domain 不得携带 CDN 业务标签（xray-xhttp / xray-grpc）——那是步骤 5 的 CDN 域
+#   · domain 不得携带 CDN 业务标签（xray-xhttp / xray-grpc）——那是配置表里的 CDN 域
 reality_tag_self_domain() {
     local domain="$1" tag="$2"
     [[ -n "$domain" && -n "$tag" ]] || return 1
@@ -331,7 +333,7 @@ reality_tag_self_domain() {
     slot_upper="${tag^^}"; slot_upper="${slot_upper//-/_}"
     save_state "DOMAIN_PRIMARY_${slot_upper}" "$domain"
 
-    # 3) 确保该域有 CF 账号映射：入册域名若从未经步骤 5 编辑器关联账号
+    # 3) 确保该域有 CF 账号映射：入册域名若从未经配置表编辑器关联账号
     #    （如直接以新域名调用本函数），在此补齐，证书流程才能覆盖签发。
     #    已关联的域 _collect_domain_cf 内部经 has_domain_ini 早退，无副作用。
     if ! declare -F _collect_domain_cf >/dev/null 2>&1; then
@@ -348,14 +350,14 @@ reality_tag_self_domain() {
 }
 
 
-# ── 收集 Reality 伪装参数（菜单 11/x = SNI 真分配：自建 vs 借公共）──
+# ── 收集 Reality 伪装参数（「协议服务 → Xray → 配置/重新配置」 = SNI 真分配：自建 vs 借公共）──
 # 设计(2026-09-06 SNI 真分配)：
 #   1. 域归属分两层：
-#      - 主菜单 5→6 = 预分配：仅把一个「可自建 SNI」的直连域 earmark 给某
+#      - 配置表刷新流程的预分配环节：仅把一个「可自建 SNI」的直连域 earmark 给某
 #        Reality 槽（写 REALITY_PREALLOC / XHTTP_REALITY_PREALLOC，advisory，
 #        不切 SNI、不自动改绑）；
-#      - 本函数（菜单 11/x）= SNI 真分配：每个 Reality 协议**独立**选 SNI 来源
-#        （用自有域自建 / 借公共大站 SNI），读取 5→6 预分配并排最前。
+#      - 本函数（「协议服务 → Xray → 配置/重新配置」）= SNI 真分配：每个 Reality 协议**独立**选 SNI 来源
+#        （用自有域自建 / 借公共大站 SNI），读取预分配并排最前。
 #        reality_tag_self_domain / reality_untag_self_domain（上文）是唯一持久化
 #        通道（DOMAIN_REGISTRY + DOMAIN_PROTO_* + DOMAIN_PRIMARY_* → rebuild 派生
 #        REALITY_DOMAIN / XHTTP_REALITY_DOMAIN）。本函数调用它们——自建槽可随时
@@ -440,7 +442,7 @@ _reality_region_stations() {
 # 判据是「已生效」：对方槽确实处于借公共态且该键有值；对方自建时不占用任何公共站。
 # ⚠️ **只读 state**，不读内存变量（vless 侧的 REALITY_SNI 恒等于其 serverNames[0]）：
 #    _reality_prepare_public_params / _reality_reset_public_params 每次都先落 state，
-#    所以同一轮里先配的槽一定已被后配的槽看到 —— 菜单 x 清空内存后依然成立。
+#    所以同一轮里先配的槽一定已被后配的槽看到 —— Xray 重新配置清空内存后依然成立。
 # ⚠️ stdout 回传值，函数内不得调 log_*。
 _reality_peer_station() {
     local _kind="${1:-vless}"
@@ -496,7 +498,7 @@ _reality_pick_target_list() {
             local _custom
             if [[ "$_kind" == "xhttp" ]]; then
                 read -rp "输入自定义借用站点（domain，不含 :443）: " _custom
-                [[ -n "$_custom" ]] || { log_warn "未输入站点，本次不改动该槽"; return 1; }
+                [[ "$_custom" =~ ^[A-Za-z0-9.-]+$ ]] || { log_warn "站点格式无效（仅字母/数字/点/连字符），本次不改动该槽"; return 1; }
                 if [[ -n "$_peer" && "$_custom" == "$_peer" ]]; then
                     log_warn "自定义站点 ${_custom} 已被另一个 Reality 槽占用；本次不改动该槽"
                     return 1
@@ -504,13 +506,25 @@ _reality_pick_target_list() {
                 XHTTP_REALITY_SNI="$_custom"
             else
                 read -rp "输入自定义 dest（格式 domain:443）: " _custom
-                [[ -n "$_custom" ]] || { log_warn "未输入站点，本次不改动该槽"; return 1; }
+                [[ "$_custom" =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || { log_warn "dest 格式无效（应为 主机:数字端口），本次不改动该槽"; return 1; }
                 if [[ -n "$_peer" && "${_custom%%:*}" == "$_peer" ]]; then
                     log_warn "自定义站点 ${_custom%%:*} 已被另一个 Reality 槽占用；本次不改动该槽"
                     return 1
                 fi
                 REALITY_DEST="$_custom"
                 read -rp "输入 serverName（多个用空格分隔）: " -a REALITY_SERVER_NAMES
+                local _sn_ok=() _sn_one
+                for _sn_one in "${REALITY_SERVER_NAMES[@]}"; do
+                    [[ "$_sn_one" =~ ^[A-Za-z0-9.-]+$ ]] && _sn_ok+=("$_sn_one")
+                done
+                REALITY_SERVER_NAMES=("${_sn_ok[@]}")
+                # 去重（保持原顺序），与地区选择路径一致
+                local -A _seen=(); local -a _dedup=()
+                for _sn_one in "${REALITY_SERVER_NAMES[@]}"; do
+                    [[ -n "${_seen[$_sn_one]:-}" ]] && continue
+                    _seen["$_sn_one"]=1; _dedup+=("$_sn_one")
+                done
+                REALITY_SERVER_NAMES=("${_dedup[@]}")
             fi
             return 0 ;;
         *) _region=eu ;;
@@ -542,7 +556,8 @@ _reality_pick_target_list() {
     done
     local dest_choice
     read -rp "请选择 [1-${#_kept[@]}，默认1]: " dest_choice
-    local _di=$(( ${dest_choice:-1} - 1 ))
+    [[ "$dest_choice" =~ ^[0-9]+$ ]] || dest_choice=1
+    local _di=$(( dest_choice - 1 ))
     (( _di < 0 || _di >= ${#_kept[@]} )) && _di=0
     _ln="${_kept[$_di]}"
     _station="${_ln%%|*}"
@@ -629,7 +644,7 @@ _reality_slot_borrows_public() {
     [[ "$_mode" == "public" ]]
 }
 
-# 某 Reality 槽的可选自有域（stdout 每行一域）。顺序 = [5→6 预分配] + [其余空闲直连域]。
+# 某 Reality 槽的可选自有域（stdout 每行一域）。顺序 = [预分配] + [其余空闲直连域]。
 # 剔除：本槽当前活性自建域、另一槽活性自建域、另一槽预分配。预分配域即使刚被 untag
 # 摘出注册表（无其它角色、证书仍在）也照列——reality_tag_self_domain 会重新入册，
 # 自建取消后可一键再启用。
@@ -662,7 +677,7 @@ _reality_own_candidates() {
 
 # ── 降级分支写回配置表（cert.sh 不可用时的最小内联版）────────────────
 # cert.sh 的 config_table_set_slot_domain 不可用时，直接内联 edit_nodes.py
-# --set-slot 把切换同步进配置表，避免下一次「5→1 配置域名表」按表推翻本次切换。
+# --set-slot 把切换同步进配置表，避免下一次「域名与证书 → 申请证书/配置表 → 配置域名表」按表推翻本次切换。
 # 槽位词汇映射与 cert.sh 的 config_table_set_slot_domain 一致
 #   （xray-reality→vless-reality / xhttp-reality→vless-xhttp-reality）。
 # 返回 0 = 已写 / 本机无表（无第二来源，无所谓推翻）；1 = 写失败（只告警、不阻断切换）。
@@ -677,7 +692,7 @@ _reality_table_write_fallback() {
     [[ -f "$_tsv" ]] || return 0
     _script="$(dirname "${MODULES_DIR:-.}")/edit_nodes.py"
     [[ -f "$_script" ]] || _script="${STATE_DIR:-/etc/xray-deploy}/edit_nodes.py"
-    [[ -f "$_script" ]] || { log_warn "取不到 edit_nodes.py，配置表未同步（下次 5→1 会按表推翻本次切换）"; return 1; }
+    [[ -f "$_script" ]] || { log_warn "取不到 edit_nodes.py，配置表未同步（下次跑「域名与证书 → 申请证书/配置表 → 配置域名表」会按表推翻本次切换）"; return 1; }
     _dir="$(dirname "$_tsv")"
     _out=$(python3 "$_script" "$_dir" --set-slot "$_proto" "${_domain:--}" 2>&1); _rc=$?
     case "$_rc" in
@@ -693,7 +708,7 @@ _reality_table_write_fallback() {
 #   返回 0 = 无冲突，可执行切换；1 = 有冲突，已打印「槽 / 域名 / 原因 / 可选方案」。
 # ⚠️ 本函数只读 state 与配置表，**绝不**做任何修复性写入 —— 「发现冲突不自动修改」
 #    是 2026-10-02 的明确要求（旧代码在同域双标处自动 untag，属越权改域名分配）。
-# ⚠️ 同实现只此一份：交互层（菜单 11/x）与事务入口（cert.sh）都调它，避免两份漂移。
+# ⚠️ 同实现只此一份：交互层（「协议服务 → Xray → 配置/重新配置」）与事务入口（cert.sh）都调它，避免两份漂移。
 _reality_sni_conflict_check() {
     local _slot="$1" _mode="$2" _domain="${3:-}"
     local _label _row _peer_slot
@@ -726,7 +741,7 @@ _reality_sni_conflict_check() {
     if [[ "$_mode" == "self" && -z "$_domain" ]]; then
         _conflict_report \
             "选「自建」，但配置表第 ${_row} 行没有域名——SNI 与连接地址都无从确定。" \
-            "去主菜单 5→1 在该行填域名并签发证书|改选「借公共大站 SNI」"
+            "去「域名与证书 → 申请证书/配置表 → 配置域名表」在该行填域名并签发证书|改选「借公共大站 SNI」"
         return 1
     fi
 
@@ -737,7 +752,7 @@ _reality_sni_conflict_check() {
     if [[ -n "$_domain" && -n "$_peer_dom" && "$_domain" == "$_peer_dom" ]]; then
         _conflict_report \
             "两个 Reality 槽使用了同一域名 ${_domain}——两节点 SNI 会串台，stream map 同 key 双值。" \
-            "去主菜单 5→1 给其中一个槽换一个域名|让其中一个槽改选「借公共大站 SNI」"
+            "去「域名与证书 → 申请证书/配置表 → 配置域名表」给其中一个槽换一个域名|让其中一个槽改选「借公共大站 SNI」"
         return 1
     fi
 
@@ -749,7 +764,7 @@ _reality_sni_conflict_check() {
         if [[ "$_tbl_mode" == "cdn" ]]; then
             _conflict_report \
                 "配置表的「模式」列是 cdn，Reality 槽必须是直连（cdn 域的 443 在 CDN 边缘终结，本机看不到真实 SNI）。" \
-                "去主菜单 5→1 把该行模式改成「直连」|改选「借公共大站 SNI」"
+                "去「域名与证书 → 申请证书/配置表 → 配置域名表」把该行模式改成「直连」|改选「借公共大站 SNI」"
             return 1
         fi
         # 4) 该域根域证书不存在 —— 本流程**不代签证书**
@@ -761,7 +776,7 @@ _reality_sni_conflict_check() {
            || ! openssl x509 -in "${_cert}/fullchain.pem" -noout -checkhost "$_domain" >/dev/null 2>&1; then
             _conflict_report \
                 "${_root} 的证书不存在或不覆盖 ${_domain}（${_cert}/fullchain.pem）；本流程不代签证书。" \
-                "去主菜单 5→1 重跑一次让该域签上证书|改选「借公共大站 SNI」"
+                "去「域名与证书 → 申请证书/配置表 → 配置域名表」重跑一次让该域签上证书|改选「借公共大站 SNI」"
             return 1
         fi
     else
@@ -791,7 +806,7 @@ _reality_sni_conflict_check() {
         if [[ -n "$_d" && -n "$_cand_sni" && "$_d" == "$_cand_sni" ]]; then
             _conflict_report \
                 "${_cand_sni} 同时被其它协议声明为 443 业务域名，stream map 会出现同 key 双值（串台）。" \
-                "去主菜单 5→1 调整域名分配|换一个借用站点"
+                "去「域名与证书 → 申请证书/配置表 → 配置域名表」调整域名分配|换一个借用站点"
             return 1
         fi
     done
@@ -845,7 +860,7 @@ _reality_prepare_public_params() {
         return 0
     fi
 
-    # 保留值的 dest 主机名（**必须带 :- **：菜单 11 的 Stage A 阶段 REALITY_DEST
+    # 保留值的 dest 主机名（**必须带 :- **：Xray 配置 Stage A 阶段 REALITY_DEST
     # 尚未水合，裸展开 `${REALITY_DEST%%:*}` 会在 set -u 下报 unbound variable）
     local _dest_host="${REALITY_DEST:-}"; _dest_host="${_dest_host%%:*}"
     local _usable=1 _sn
@@ -929,7 +944,7 @@ _reality_reset_public_params() {
             return 0
         done < <(_reality_region_stations "$_region")
         log_warn "地区「${_region}」的公共站已被另一个 Reality 槽占用（${_peer}），非交互路径取不到默认站"
-        log_warn "  本次不改动 vless-xhttp-reality 的借用站点；请到菜单 11/x 换地区或自定义站点"
+        log_warn "  本次不改动 vless-xhttp-reality 的借用站点；请到「协议服务 → Xray → 配置/重新配置」换地区或自定义站点"
         return 1
     fi
 
@@ -983,13 +998,13 @@ _reality_reset_public_params() {
         return 0
     done < <(_reality_region_stations "$_region")
     log_warn "地区「${_region}」的公共站已被另一个 Reality 槽占用（${_peer}），非交互路径取不到默认站"
-    log_warn "  本次不改动 vless-reality 的公共参数；请到菜单 11/x 换地区或自定义站点"
+    log_warn "  本次不改动 vless-reality 的公共参数；请到「协议服务 → Xray → 配置/重新配置」换地区或自定义站点"
     return 1
 }
 
 # ── 单 Reality 槽 SNI 来源决策 ───────────────────────────────
 # 用法: _reality_ask_slot_sni <tag>   tag ∈ {xray-reality, xhttp-reality}
-# 只问「SNI 来源」，**不问域名**（域名归主菜单 5→1 的配置表）。可选方向严格按
+# 只问「SNI 来源」，**不问域名**（域名归「域名与证书 → 申请证书/配置表 → 配置域名表」的配置表）。可选方向严格按
 # 「表里该槽有没有域名」：
 #   有域 → 1 自建 / 2 借公共 / 3 换公共站
 #   无域 → 1 借公共 / 2 换公共站 / 3 自建（必被规则 3 拦下并给出冲突说明）
@@ -1043,7 +1058,7 @@ _reality_ask_slot_sni() {
         log_info "【${label}】域名: ${own}（配置表第 ${row} 行，同时是客户端连接地址）"
         log_info "【${label}】当前 SNI 来源: ${_now_desc}"
         log_info "【${_peer_label}】对方槽 SNI 来源: ${_peer_desc}"
-        echo "  请选择该协议的 SNI 来源（域名分配请到主菜单 5→1 改）： "
+        echo "  请选择该协议的 SNI 来源（域名分配请到「域名与证书 → 申请证书/配置表 → 配置域名表」改）："
         echo "  1) 自建 —— SNI / 证书 / dest 都用 ${own}"
         echo "  2) 借公共大站 —— SNI / dest 用公共站，${own} 只作连接地址"
         (( _unselected )) || echo "  3) 换一个借用的公共大站 SNI"
@@ -1154,7 +1169,7 @@ collect_reality_params() {
     # 每个 Reality 协议独立选「用自有域自建 / 借公共大站 SNI」。
     # 选完只记录目标；两槽问完后一次调用 apply_reality_sni_changes（cert.sh）落地（**不写配置表**）
     # → 自建方向先签证书 → 再级联重建 nginx/xray/订阅，任一步失败全部回滚。
-    # ⚠️ 配置表仍是唯一来源：这里改的**同时**落表，故 5→1 重跑不会推翻本次选择。
+    # ⚠️ 配置表仍是唯一来源：这里改的**同时**落表，故「域名与证书 → 申请证书/配置表 → 配置域名表」重跑不会推翻本次选择。
     # ⚠️ tag/untag 内部 rebuild+load_domain_state 刷新了 shell 全局
     #    REALITY_DOMAIN / XHTTP_REALITY_DOMAIN —— Stage A 后必须重快照。
     # 进入 Stage A 前该槽是否已是「借公共」（mode=public）。Stage B 据此跳过对
@@ -1172,7 +1187,7 @@ collect_reality_params() {
     _REALITY_TARGET_MODE_xhttp_reality=""
     _reality_ask_slot_sni xray-reality
     _reality_ask_slot_sni xhttp-reality
-    # ── 两个槽都问完后，**一次**调用同一事务把两槽一起落地（正式菜单 11/x 的路径）──
+    # ── 两个槽都问完后，**一次**调用同一事务把两槽一起落地（正式 Xray 配置/重新配置 的路径）──
     #    逐槽调用只是测试脚本的调用方式，函数本身与这里完全相同。
     if ! declare -F apply_reality_sni_changes >/dev/null 2>&1; then
         declare -F load_module >/dev/null 2>&1 && load_module cert >/dev/null 2>&1 || true
@@ -1198,7 +1213,7 @@ collect_reality_params() {
     log_info "约定：配置表第 3/4 行的域名 = 分配给该协议的域（客户端**连接地址**）；"
     log_info "      SNI 来源在本菜单上面单独选（自有域自建 / 借公共大站），两者互不牵连。"
     if (( _REALITY_SLOT_GUIDE )); then
-        log_info "如需让借公共 SNI 的槽改用自有域自建：主菜单 5 为该域签发证书 → 5→1 在对应行填域名 → 重跑本菜单"
+        log_info "如需让借公共 SNI 的槽改用自有域自建：「域名与证书 → 申请证书/配置表 → 配置域名表」为该域签发证书并在对应行填域名 → 重跑 Xray 配置"
     fi
 
     # ========================================================
@@ -1245,15 +1260,15 @@ collect_reality_params() {
             else
                 log_warn "vless-reality 未选到借用站点，改用非交互默认参数"
                 _reality_reset_public_params xray-reality \
-                    || log_warn "vless-reality 公共参数仍未就绪，请在菜单 11/x 处理"
+                    || log_warn "vless-reality 公共参数仍未就绪，请在「协议服务 → Xray → 配置/重新配置」处理"
             fi
         else
-            # 复用前兜底：do_reconf_xray（菜单 x）清空公共参数但保留 mode=public，
+            # 复用前兜底：do_reconf_xray（Xray 重新配置）清空公共参数但保留 mode=public，
             # 「复用」分支若直接放行会拿到空 dest/serverNames → 空 serverNames 坏配置。
             # _reality_reset_public_params 非交互：参数完好则纯复用（不动 state），
             # 空/被污染则确定性补默认站点（跳过另一槽占用的站），绝不放行空参数。
             _reality_reset_public_params xray-reality \
-                || log_warn "vless-reality 公共参数未就绪（另一槽已占满本地区候选），请在菜单 11/x 处理"
+                || log_warn "vless-reality 公共参数未就绪（另一槽已占满本地区候选），请在「协议服务 → Xray → 配置/重新配置」处理"
             log_info "复用 vless-reality 的公共伪装参数（已借公共，不重选）"
         fi
     fi
@@ -1272,7 +1287,8 @@ collect_reality_params() {
                 for _sn2 in "${REALITY_SERVER_NAMES[@]:1}"; do echo "  ${_i}. ${_sn2}"; (( _i++ )); done
                 echo "  （默认 1：${REALITY_SERVER_NAMES[1]}）"
                 read -rp "请选择 [1-$(( _npool - 1 ))，默认1]: " _sni_choice
-                local _sni_idx=$(( ${_sni_choice:-1} - 1 ))
+                [[ "$_sni_choice" =~ ^[0-9]+$ ]] || _sni_choice=1
+                local _sni_idx=$(( _sni_choice - 1 ))
                 (( _sni_idx < 0 || _sni_idx >= _npool - 1 )) && _sni_idx=0
                 XHTTP_REALITY_SNI="${REALITY_SERVER_NAMES[$(( _sni_idx + 1 ))]}"
                 log_info "vless-xhttp-reality SNI 设为: ${XHTTP_REALITY_SNI}"
@@ -1287,7 +1303,7 @@ collect_reality_params() {
                 if _reality_pick_target_list xhttp && [[ -n "${XHTTP_REALITY_SNI:-}" ]]; then
                     log_info "vless-xhttp-reality SNI 设为: ${XHTTP_REALITY_SNI}"
                 else
-                    log_warn "未选到借用站点，vless-xhttp-reality 保持原 SNI——请到主菜单 11/x 处理"
+                    log_warn "未选到借用站点，vless-xhttp-reality 保持原 SNI——请到「协议服务 → Xray → 配置/重新配置」处理"
                 fi
             fi
         else
@@ -1295,7 +1311,7 @@ collect_reality_params() {
             # 保留 mode=public，直接读 state 会拿到空值 → 空 serverNames。
             # _reality_reset_public_params 非交互补齐默认站点（完好则纯复用，不动 state）。
             _reality_reset_public_params xhttp-reality \
-                || log_warn "vless-xhttp-reality 公共参数未就绪（另一槽已占满本地区候选），请在菜单 11/x 处理"
+                || log_warn "vless-xhttp-reality 公共参数未就绪（另一槽已占满本地区候选），请在「协议服务 → Xray → 配置/重新配置」处理"
             XHTTP_REALITY_SNI=$(get_state "XHTTP_REALITY_SNI" "")
             log_info "复用 vless-xhttp-reality 的公共 SNI: ${XHTTP_REALITY_SNI}（已借公共，不重选）"
         fi
@@ -1389,7 +1405,7 @@ generate_xray_config() {
     # 端口占用检查：Xray 的 5 个入站端口被别的进程占了，服务必然启动失败；
     # 提前拦截，别等到 restart 才报错。正在跑的 xray 自己占着是正常的（重配时
     # 重启会替换它），要排除。
-    local _xray_ports="8300 8310 8320 8325 4431"
+    local _xray_ports="8300 8310 8320 8325 4431 4432"
     local _p _xray_listener
     for _p in ${_xray_ports}; do
         _xray_listener=$(ss -tlnp 2>/dev/null | grep -E ":${_p}([[:space:]]|$)" | grep -v '"xray"' || true)
@@ -1403,7 +1419,8 @@ generate_xray_config() {
 
     # PROXY 头开关：每次生成从 state 读最新值（不覆盖用户 config.env 设置）
     DECOY_SELF_PROXY_PROTOCOL=$(get_state "DECOY_SELF_PROXY_PROTOCOL" "0")
-    local _conf_path="${OUT_DIR:-/usr/local/etc/xray}/config.json"
+    local _real_conf="${OUT_DIR:-/usr/local/etc/xray}/config.json"
+    local _tmp_dir="" _conf_path=""
 
     # 读取延迟档位参数（无 state 时使用中延迟默认值）
     if declare -F load_latency_params &>/dev/null; then
@@ -1428,7 +1445,7 @@ generate_xray_config() {
     # fakeethz.ch / ethz.ch.evil.com；必须加 full: 做精确匹配。
     # 注意：realitySettings.serverNames 那边不走这份变量，仍用裸域名（它本身就是精确匹配）。
     local sn_json
-    sn_json=$(_xray_route_domains "full" "${REALITY_SERVER_NAMES[@]}")
+    sn_json=$(_xray_route_domains "full" "${REALITY_SERVER_NAMES[0]:-}")
 
     # XHTTP_REALITY_SNI / XHTTP_REALITY_DOMAIN 由 collect_reality_params() 交互式设置并已赋值
     # 此处只做持久化；两者互斥：设了 DOMAIN 则 SNI 不生效
@@ -1436,10 +1453,10 @@ generate_xray_config() {
     #    空值覆盖会把 state 里已有的公共 SNI/连接地址清掉（F1/F6）。
     [[ -n "${XHTTP_REALITY_SNI:-}" ]]    && save_state "XHTTP_REALITY_SNI"    "${XHTTP_REALITY_SNI}"
     # 规则 1（2026-10-02）：此处原有一行把 XHTTP_REALITY_DOMAIN 写回 state —— *_DOMAIN
-    # 是配置表的派生值，只有主菜单 5 的子选项 1/3 能写，生成器只读。
+    # 是配置表的派生值，只有「域名与证书 → 申请证书/配置表」的「配置域名表」/「刷新/修复域名协议分配」能写，生成器只读。
 
     # ── 防护：借公共 SNI 但公共参数为空 → 拒绝生成 ──────────────────
-    # do_reconf_xray（菜单 x）清空参数但保留 mode=public 时，若 collect 阶段没兜住，
+    # do_reconf_xray（Xray 重新配置）清空参数但保留 mode=public 时，若 collect 阶段没兜住，
     # 这里也要在写 config.json 前报错中止，绝不落盘空 serverNames / 空 dest。
     # ⚠️ 两个 guard 都以「槽存在」为前提：无槽（XHTTP_REALITY_DOMAIN 空 = 组合 g）
     # 时既无 8325 入站，公共参数空是**预期**，不得拦。
@@ -1480,8 +1497,9 @@ generate_xray_config() {
         #    （客户端真正会发的 SNI）+ 443 的兜底作为防御保留，防旧 state
         #    残留的回环值与其它写入路径污染。与 xhttp 槽那份（直接用
         #    XHTTP_REALITY_SNI）保持同一写法。
-        local _rdest_host="${REALITY_DEST%%:*}"
-        local _rdest_port="${REALITY_DEST##*:}"
+        local _rdest_host="${REALITY_DEST:-}"; _rdest_host="${_rdest_host%%:*}"
+        local _rdest_port="${REALITY_DEST:-}"; _rdest_port="${_rdest_port##*:}"
+        [[ "$_rdest_port" =~ ^[0-9]+$ ]] || _rdest_port=443
         if [[ -z "$_rdest_host" || "$_rdest_host" == "127.0.0.1" || "$_rdest_host" == "localhost" ]]; then
             _rdest_host="${REALITY_SERVER_NAMES[0]:-}"
             _rdest_port=443
@@ -1491,13 +1509,10 @@ generate_xray_config() {
         # reality-direct 只接受真正路由到 8320 的 SNI：排除 XHTTP_REALITY_SNI/DOMAIN，
         # 它们由 nginx stream 分流到 8325（vless-xhttp-reality），与 generate_sni_map 对齐。
         # 否则 8320 会把本不该归它的 SNI（如 business.ca.gov）也当 Reality 客户端处理。
-        local _direct_sn=""
-        for _sn in "${REALITY_SERVER_NAMES[@]}"; do
-            [[ -n "$_sn" ]] || continue
-            [[ "$_sn" == "${XHTTP_REALITY_SNI:-}" || "$_sn" == "${XHTTP_REALITY_DOMAIN:-}" ]] && continue
-            _direct_sn+="\"${_sn}\","
-        done
-        _reality_direct_sn="${_direct_sn%,}"
+        # serverNames 只保留 dest 本站：池中其他站客户端不用，只扩大探测面
+        # （用其他站 SNI 探测会拿到 dest 站响应，对不上即特征）。池保留作 xhttp 候选。
+        local _direct_sn="\"${REALITY_SERVER_NAMES[0]:-}\""
+        _reality_direct_sn="$_direct_sn"
         _dokodemo_reality_routing='            {
                 "type":        "field",
                 "inboundTag":  ["dokodemo-reality"],
@@ -1643,7 +1658,7 @@ XHTTPIN
     fi
 
     local warp_outbound
-    warp_outbound=$(_build_warp_outbound_json)
+    warp_outbound=$(_build_warp_outbound_json) || return 1
 
     # queryStrategy 官方只接受 UseIP | UseIPv4 | UseIPv6 | UseSystem；
     # 旧值 UseIPv4v6 / UseIPv6v4 均无效（xray -test 不报错、静默按默认跑）。
@@ -1665,7 +1680,7 @@ XHTTPIN
                 "outboundTag": "block"
             },'
 
-    mkdir -p "$(dirname "${_conf_path}")"
+    _tmp_dir=$(mktemp -d); _conf_path="${_tmp_dir}/config.json"
 
     # 自有域名走本地 Unbound 解析：避免每次触发 DNS 回落警告刷屏（DK2 日志治理）。
     # 根域名从 state 的 DIRECT/CDN 清单派生，绝不在脚本里写死真实域名。
@@ -1889,9 +1904,14 @@ CONF
     # 生成器以后不管从哪来域名（自己的、借来的第三方、用户手输的），都必须
     # 经过 _xray_route_domains；这里再扫一遍刚生成的 config.json，裸域名
     # （子串匹配）直接报错退出，旧配置不动、不重启、不生效。
-    if ! python3 - "$_conf_path" << 'PYEOF'
+    local _py_rc=0
+    python3 - "$_conf_path" << 'PYEOF' || _py_rc=$?
 import json, sys
-cfg = json.load(open(sys.argv[1]))
+try:
+    cfg = json.load(open(sys.argv[1]))
+except Exception as e:
+    print("JSON 解析失败: " + str(e), file=sys.stderr)
+    sys.exit(2)
 bad = []
 def check(entries, where):
     for e in entries or []:
@@ -1905,10 +1925,31 @@ if bad:
     print("裸域名（无前缀，子串匹配）: " + "; ".join(bad), file=sys.stderr)
     sys.exit(1)
 PYEOF
-    then
-        log_error "Xray 配置里有裸域名匹配项，拒绝生效"
+    if [[ $_py_rc -ne 0 ]]; then
+        if [[ $_py_rc -eq 2 ]]; then
+            log_error "Xray 配置 JSON 解析失败，拒绝生效（旧配置未动）"
+        else
+            log_error "Xray 配置里有裸域名匹配项，拒绝生效（旧配置未动）"
+        fi
+        rm -rf "$_tmp_dir"
         return 1
     fi
+    if command -v xray >/dev/null 2>&1 && ! xray run -test -config "$_conf_path" >/dev/null 2>&1; then
+        log_error "Xray 临时配置校验失败，拒绝生效（旧配置未动）"
+        xray run -test -config "$_conf_path" || true
+        chown xray:xray /var/log/xray/error.log 2>/dev/null || true
+        rm -rf "$_tmp_dir"
+        return 1
+    fi
+    chown xray:xray /var/log/xray/error.log 2>/dev/null || true
+    mkdir -p "$(dirname "$_real_conf")"
+    if [[ -f "$_real_conf" ]]; then
+        cp -a "$_real_conf" "${_real_conf}.bak"
+        chmod --reference="$_real_conf" "$_conf_path" 2>/dev/null || true
+        chown --reference="$_real_conf" "$_conf_path" 2>/dev/null || true
+    fi
+    mv "$_conf_path" "$_real_conf"
+    rm -rf "$_tmp_dir"
 
     log_info "Xray 配置文件生成完成"
 }
@@ -1938,6 +1979,18 @@ start_xray() {
     sleep 2
     if systemctl is-active --quiet xray; then
         log_info "Xray 服务启动成功"
+    elif [[ -f /usr/local/etc/xray/config.json.bak ]]; then
+        log_warn "Xray 启动失败，还原备份配置重试..."
+        cp -a /usr/local/etc/xray/config.json.bak /usr/local/etc/xray/config.json
+        systemctl restart xray
+        sleep 2
+        if systemctl is-active --quiet xray; then
+            log_warn "已还原旧配置并启动成功（新配置未生效，请检查）"
+            return 1
+        fi
+        log_error "还原旧配置后仍启动失败，查看日志："
+        journalctl -u xray -n 20 --no-pager
+        exit 1
     else
         log_error "Xray 服务启动失败，查看日志："
         journalctl -u xray -n 20 --no-pager
@@ -1948,19 +2001,22 @@ start_xray() {
 # ── 模块入口 ─────────────────────────────────────────────────
 run_xray() {
     log_step "========== Xray 安装配置 =========="
-    install_xray
+    install_xray || return 1
     generate_xray_params
-    collect_reality_params
-    generate_xray_config
-    start_xray
+    collect_reality_params || return 1
+    generate_xray_config || return 1
+    start_xray || return 1
     log_info "========== Xray 安装配置完成 =========="
     echo ""
     log_info "关键参数（请保存）："
     echo "  UUID:         ${XRAY_UUID}"
     echo "  公钥:         ${XRAY_PUBLIC_KEY}"
-    echo "  私钥:         ${XRAY_PRIVATE_KEY}"
     echo "  xhttp路径:    ${XHTTP_PATH}"
-    echo "  Reality dest: ${REALITY_DEST}"
+    if _reality_slot_borrows_public xray-reality; then
+        echo "  Reality dest: ${REALITY_DEST}"
+    else
+        echo "  Reality SNI:  自建（${REALITY_DOMAIN:-}）"
+    fi
     if [[ -n "${VLESS_ENC_CLIENT:-}" ]]; then
         echo "  VLESS Encryption（CDN 节点客户端 encryption 填）:"
         echo "    mlkem768x25519plus.native.0rtt.${VLESS_ENC_CLIENT}"
