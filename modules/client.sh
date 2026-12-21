@@ -159,12 +159,13 @@ for inb in c['inbounds']:
     #   A 组（CDN 默认）：maxConnections 4-6 / hMaxRequestTimes 600-900 / hMaxReusableSecs 1800-3000 /
     #   hKeepAlivePeriod 0（Chrome 默认 45s）。2026-12-21 实测：maxConcurrency 16-32 把流挤在
     #   少数 TCP 上，丢包时队头阻塞；maxConnections 每请求优先开新连接，聚合与冷连接均改善。
-    #   直连组：maxConcurrency 1（与 A 组 maxConnections 二选一），其余四项相同。
+    #   直连组：maxConcurrency 1（与 A 组 maxConnections 二选一），hKeepAlivePeriod 保持 30
+    #   （2026-12-21 实测改 0 后卡顿，reality 节点不跟随 A 组改 0），其余三项相同。
     read -r XHTTP_EXTRA_CDN_JSON XHTTP_EXTRA_CDN_ENC XHTTP_EXTRA_REALITY_JSON XHTTP_EXTRA_REALITY_ENC < <(python3 -c "
 import json, urllib.parse
 pad = '${XHTTP_PADDING}'
 xmux = {'maxConnections': '4-6', 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000', 'hKeepAlivePeriod': 0}
-xmux_real = {'maxConcurrency': 1, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000', 'hKeepAlivePeriod': 0}
+xmux_real = {'maxConcurrency': 1, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000', 'hKeepAlivePeriod': 30}
 cdn = {'xmux': xmux, 'xPaddingBytes': pad}
 real = {'xPaddingBytes': pad, 'xmux': xmux_real}
 for obj in (cdn, real):
@@ -178,8 +179,8 @@ for obj in (cdn, real):
         # python 失败时的兜底（padding 取默认值）
         XHTTP_EXTRA_CDN_JSON='{"xmux":{"maxConnections":"4-6","cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":0},"xPaddingBytes":"100-1000"}'
         XHTTP_EXTRA_CDN_ENC='%7B%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConnections%22%3A%20%224-6%22%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%200%0A%20%20%7D%2C%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%0A%7D'
-        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-1000","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":0}}'
-        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%200%0A%20%20%7D%0A%7D'
+        XHTTP_EXTRA_REALITY_JSON='{"xPaddingBytes":"100-1000","xmux":{"maxConcurrency":1,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":30}}'
+        XHTTP_EXTRA_REALITY_ENC='%7B%0A%20%20%22xPaddingBytes%22%3A%20%22100-1000%22%2C%0A%20%20%22xmux%22%3A%20%7B%0A%20%20%20%20%22maxConcurrency%22%3A%201%2C%0A%20%20%20%20%22cMaxReuseTimes%22%3A%200%2C%0A%20%20%20%20%22hMaxRequestTimes%22%3A%20%22600-900%22%2C%0A%20%20%20%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%0A%20%20%20%20%22hKeepAlivePeriod%22%3A%2030%0A%20%20%7D%0A%7D'
     fi
 
     # CDN 节点分享链接的 encryption 参数（字符均为 URI 安全字符，无需编码）
