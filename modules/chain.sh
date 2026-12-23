@@ -472,7 +472,7 @@ do_chain_menu_impl() {
                 for proto in 1 2 3 4 5; do
                     land=$(_chain_assign_get "$assign" "$proto")
                     if [[ "${land:-0}" != "0" ]]; then
-                        echo "  $proto $(_chain_proto_name "$proto") -> 落地$land"
+                        printf "  %s %-16s -> 落地%s\n" "$proto" "$(_chain_proto_name "$proto")" "$land"
                         changed="$changed $proto"
                     fi
                 done
