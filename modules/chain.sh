@@ -479,7 +479,7 @@ do_chain_menu_impl() {
                 if [[ -z "$changed" ]]; then
                     echo "当前没有走链式的协议"; continue
                 fi
-                read -rp "输入要关闭的编号（可多个，空格分隔，回车取消）: " input || input=""
+                read -rp "输入要关闭的编号（可多个，空格或逗号分隔，回车取消）: " input || input=""; input=${input//,/ }; input=${input//，/ }
                 [[ -z "$input" ]] && continue
                 local todo=""
                 for item in $input; do
@@ -513,7 +513,7 @@ do_chain_menu_impl() {
                 if (( usable == 0 )); then
                     echo "请先到 3. 管理落地机 添加落地"; continue
                 fi
-                read -rp "输入要开启的编号（可多个，空格分隔，回车取消）: " input || input=""
+                read -rp "输入要开启的编号（可多个，空格或逗号分隔，回车取消）: " input || input=""; input=${input//,/ }; input=${input//，/ }
                 [[ -z "$input" ]] && continue
                 local todo2=""
                 for item in $input; do
