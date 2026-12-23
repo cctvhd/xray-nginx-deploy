@@ -1,5 +1,5 @@
 #!/bin/bash
-# 链式代理：状态表 + 按编号切换。落地机链接与协议分配存 state，
+# 链式代理：状态表 + 关闭/开启/管理落地机。落地机链接与协议分配存 state，
 # 配置重生成后自动重放。reality/naive 固定直连，不参与。
 # state 键：CHAIN_ENABLED / CHAIN_COUNT / CHAIN_LINK_1..3 / CHAIN_ASSIGN
 # CHAIN_ASSIGN 格式 "1:1,2:0,3:1,4:1,5:0"（协议编号:落地编号，0=直连）
@@ -344,215 +344,283 @@ apply_chain_if_enabled() {
 }
 
 do_chain_menu_impl() {
-    local orig_assign cur_assign state_assign
-    orig_assign=$(_chain_read_actual)
-    cur_assign="$orig_assign"
-    state_assign=$(get_state CHAIN_ASSIGN '1:0,2:0,3:0,4:0,5:0')
-    # 落地机：链接（state）+ 现有出站（未保存链接）合并，保存前只改局部变量
-    local -a links=("" "" "" "") orig_links=("" "" "" "")
-    local -a existing=("" "" "" "")
-    local i n host port net sec count=0
-    for i in 1 2 3; do
-        links[$i]=$(get_state "CHAIN_LINK_$i" '')
-        orig_links[$i]="${links[$i]}"
-        [[ -n "${links[$i]}" ]] && count=$i
-    done
-    while read -r n host port net sec; do
-        [[ "$n" =~ ^[1-3]$ ]] || continue
-        existing[$n]="$host:$port $net/$sec"
-        (( n > count )) && count=$n
-    done < <(_chain_existing_landings)
-    local orig_count=$count
-    for i in 1 2 3 4 5; do
-        n=$(_chain_assign_get "$cur_assign" "$i")
-        (( ${n:-0} > count )) && count=$n
-    done
-    orig_count=$count
+    local assign state_assign count i n proto land choice input item sub link ok ip
+    local -a links=("" "" "" "") existing=("" "" "" "")
+    local changed=""
 
-    local cmd proto land cur changes ok ip
+    # 从实际配置 + state 重新载入（每次回主界面都刷新）
+    _chain_menu_reload() {
+        assign=$(_chain_read_actual)
+        state_assign=$(get_state CHAIN_ASSIGN '1:0,2:0,3:0,4:0,5:0')
+        links=("" "" "" ""); existing=("" "" "" ""); count=0
+        for i in 1 2 3; do
+            links[$i]=$(get_state "CHAIN_LINK_$i" '')
+            [[ -n "${links[$i]}" ]] && count=$i
+        done
+        local _n _host _port _net _sec
+        while read -r _n _host _port _net _sec; do
+            [[ "$_n" =~ ^[1-3]$ ]] || continue
+            existing[$_n]="$_host:$_port $_net/$_sec"
+            (( _n > count )) && count=$_n
+        done < <(_chain_existing_landings)
+        for i in 1 2 3 4 5; do
+            n=$(_chain_assign_get "$assign" "$i")
+            (( ${n:-0} > count )) && count=$n
+        done
+    }
+
+    # 应用步骤（关闭/开启/管理落地机共用）：$1=改动的协议编号列表（空格分隔，可空）
+    _chain_menu_apply() {
+        local protos="$1" p
+        local old_enabled old_count old_assign
+        local -a old_links=("" "" "" "")
+        old_enabled=$(get_state CHAIN_ENABLED 0)
+        old_count=$(get_state CHAIN_COUNT 0)
+        old_assign=$(get_state CHAIN_ASSIGN '1:0,2:0,3:0,4:0,5:0')
+        for i in 1 2 3; do old_links[$i]=$(get_state "CHAIN_LINK_$i" ''); done
+        for i in 1 2 3; do
+            if (( i <= count )); then
+                save_state "CHAIN_LINK_$i" "${links[$i]}"
+            else
+                save_state "CHAIN_LINK_$i" ""
+            fi
+        done
+        save_state CHAIN_COUNT "$count"
+        save_state CHAIN_ASSIGN "$assign"
+        if [[ "$assign" == '1:0,2:0,3:0,4:0,5:0' ]]; then
+            save_state CHAIN_ENABLED 0
+        else
+            save_state CHAIN_ENABLED 1
+        fi
+        if _chain_apply restart; then
+            if [[ -n "$protos" ]]; then
+                for p in $protos; do
+                    land=$(_chain_assign_get "$assign" "$p")
+                    echo "✓ $(_chain_proto_name "$p") 已改为 $(_chain_exit_text "${land:-0}")"
+                done
+            else
+                echo "✓ 落地机设置已应用"
+            fi
+            case " $protos " in
+                *" 4 "*)
+                    ip=$(curl -s --max-time 10 --socks5-hostname 127.0.0.1:10808 \
+                        https://api.ipify.org || echo 失败)
+                    land=$(_chain_assign_get "$assign" 4)
+                    echo "  hy2 出口: $ip（预期：$(_chain_exit_text "${land:-0}")）" ;;
+            esac
+            case " $protos " in
+                *" 5 "*)
+                    ip=$(curl -s --max-time 10 --socks5-hostname 127.0.0.1:10809 \
+                        https://api.ipify.org || echo 失败)
+                    land=$(_chain_assign_get "$assign" 5)
+                    echo "  anytls 出口: $ip（预期：$(_chain_exit_text "${land:-0}")）" ;;
+            esac
+            case " $protos " in
+                *" 1 "*|*" 2 "*|*" 3 "*)
+                    echo "  cdn-xhttp/cdn-grpc/xhttp-reality 请用客户端连接后确认出口" ;;
+            esac
+        else
+            save_state CHAIN_ENABLED "$old_enabled"
+            save_state CHAIN_COUNT "$old_count"
+            save_state CHAIN_ASSIGN "$old_assign"
+            for i in 1 2 3; do save_state "CHAIN_LINK_$i" "${old_links[$i]}"; done
+            echo "✗ 应用失败，已回滚到修改前"
+        fi
+        read -rp "按回车返回..." _ || true
+    }
+
     while true; do
+        _chain_menu_reload
         echo "链式代理（vless-reality / naive 固定直连）"
-        if [[ "$state_assign" != "$orig_assign" ]]; then
+        if [[ "$state_assign" != "$assign" ]]; then
             log_warn "state 与实际配置不一致，下表以实际配置为准"
         fi
         {
             printf '编号\x01协议\x01出口\n'
             printf '__RT_SEP__\n'
             for proto in 1 2 3 4 5; do
-                land=$(_chain_assign_get "$cur_assign" "$proto")
-                cur=$(_chain_exit_text "${land:-0}")
-                [[ "${land:-0}" != "$(_chain_assign_get "$orig_assign" "$proto")" ]] \
-                    && cur="$cur *"
+                land=$(_chain_assign_get "$assign" "$proto")
                 printf '%s\x01%s\x01%s\n' "$proto" \
-                    "$(_chain_proto_name "$proto")" "$cur"
+                    "$(_chain_proto_name "$proto")" \
+                    "$(_chain_exit_text "${land:-0}")"
             done
             printf '%s\x01%s\x01%s\n' "-" "vless-reality" "直连（固定）"
             printf '%s\x01%s\x01%s\n' "-" "naive" "直连（固定）"
         } | render_table "4,16,18"
         if (( count == 0 )); then
-            echo "  落地机：无（按 l 新增）"
+            echo "  落地机：无"
         else
             for ((i = 1; i <= count; i++)); do
                 if [[ -n "${links[$i]}" ]]; then
                     echo "  落地机：$i) 落地$i  $(_chain_link_info "${links[$i]}")"
                 elif [[ -n "${existing[$i]}" ]]; then
-                    echo "  落地机：$i) 落地$i（来自现有配置，未保存链接）"
+                    echo "  落地机：$i) 落地$i（沿用现有配置） ${existing[$i]}"
                 else
                     echo "  落地机：$i) 落地$i（未填写链接）"
                 fi
             done
         fi
-        echo "  * = 本次已改动、尚未应用"
-        echo "  编号 = 切换该协议（直连 ⇄ 落地；多台落地轮换）  编号:落地 = 指定（0=直连）"
-        echo "  a = 全部走落地1   o = 全部直连   l = 管理落地机"
-        echo "  s = 保存并应用    q = 放弃退出"
-        read -rp "请选择: " cmd || return 0
-        cmd=$(echo "$cmd" | tr -d '[:space:]')
-        case "$cmd" in
-            q) return 0 ;;
-            a)
-                (( count < 1 )) && count=1
-                cur_assign='1:1,2:1,3:1,4:1,5:1' ;;
-            o) cur_assign='1:0,2:0,3:0,4:0,5:0' ;;
-            [1-5])
-                proto=$cmd
-                (( count < 1 )) && count=1
-                land=$(_chain_assign_get "$cur_assign" "$proto")
-                land=$(( (${land:-0} + 1) % (count + 1) ))
-                cur_assign=$(_chain_assign_set "$cur_assign" "$proto" "$land") ;;
-            [1-5]:[0-9]*)
-                proto=${cmd%%:*}; land=${cmd##*:}
-                if (( land > count )); then
-                    log_warn "落地 $land 不存在（现有 $count 台），已忽略"
-                else
-                    cur_assign=$(_chain_assign_set "$cur_assign" "$proto" "$land")
-                fi ;;
-            l)
-                local sub link
-                while true; do
-                    echo "落地机管理（现有 $count 台，最多 3 台）:"
-                    for ((i = 1; i <= count; i++)); do
-                        if [[ -n "${links[$i]}" ]]; then
-                            echo "  $i) 落地$i  $(_chain_link_info "${links[$i]}")"
-                        elif [[ -n "${existing[$i]}" ]]; then
-                            echo "  $i) 落地$i（来自现有配置，未保存链接）"
-                        else
-                            echo "  $i) 落地$i（未填写链接）"
-                        fi
-                    done
-                    read -rp "a=新增 编号=修改链接 d编号=删除 回车=返回: " sub || break
-                    sub=$(echo "$sub" | tr -d '[:space:]')
-                    case "$sub" in
-                        "") break ;;
-                        a)
-                            if (( count >= 3 )); then
-                                log_warn "最多 3 台落地机"; continue
-                            fi
-                            while true; do
-                                read -rp "落地 $((count + 1)) 节点链接 vless://（回车取消）: " link || link=""
-                                [[ -z "$link" ]] && break
-                                if _chain_validate_link "$link"; then
-                                    count=$((count + 1)); links[$count]="$link"
-                                    existing[$count]=""
-                                    break
-                                fi
-                                log_warn "链接不合格（须 vless:// 且含 @ 和端口），请重新输入"
-                            done ;;
-                        [1-3])
-                            if (( sub > count )); then
-                                log_warn "落地 $sub 不存在"; continue
-                            fi
-                            while true; do
-                                read -rp "落地 $sub 新链接 vless://（回车保留现有）: " link || link=""
-                                [[ -z "$link" ]] && break
-                                if _chain_validate_link "$link"; then
-                                    links[$sub]="$link"; existing[$sub]=""
-                                    break
-                                fi
-                                log_warn "链接不合格（须 vless:// 且含 @ 和端口），请重新输入"
-                            done ;;
-                        d[1-3])
-                            i=${sub#d}
-                            if (( i > count )); then
-                                log_warn "落地 $i 不存在"; continue
-                            fi
-                            for proto in 1 2 3 4 5; do
-                                land=$(_chain_assign_get "$cur_assign" "$proto")
-                                if [[ "${land:-0}" == "$i" ]]; then
-                                    cur_assign=$(_chain_assign_set "$cur_assign" "$proto" 0)
-                                    echo "  $(_chain_proto_name "$proto") 原走落地$i，已改为直连"
-                                elif (( ${land:-0} > i )); then
-                                    cur_assign=$(_chain_assign_set "$cur_assign" "$proto" $((land - 1)))
-                                fi
-                            done
-                            for ((n = i; n < count; n++)); do
-                                links[$n]="${links[$((n + 1))]}"
-                                existing[$n]="${existing[$((n + 1))]}"
-                            done
-                            links[$count]=""; existing[$count]=""
-                            count=$((count - 1)) ;;
-                        *) log_warn "无效输入: $sub" ;;
+        echo "  1. 关闭链式（改为直连）"
+        echo "  2. 开启链式"
+        echo "  3. 管理落地机"
+        echo "  0. 返回"
+        read -rp "请选择: " choice || return 0
+        case "$choice" in
+            0) return 0 ;;
+            1)
+                changed=""
+                for proto in 1 2 3 4 5; do
+                    land=$(_chain_assign_get "$assign" "$proto")
+                    if [[ "${land:-0}" != "0" ]]; then
+                        echo "  $proto $(_chain_proto_name "$proto") -> 落地$land"
+                        changed="$changed $proto"
+                    fi
+                done
+                if [[ -z "$changed" ]]; then
+                    echo "当前没有走链式的协议"; continue
+                fi
+                read -rp "输入要关闭的编号（可多个，空格分隔，回车取消）: " input || input=""
+                [[ -z "$input" ]] && continue
+                local todo=""
+                for item in $input; do
+                    case " $changed " in
+                        *" $item "*) todo="$todo $item" ;;
+                        *) log_warn "编号 $item 不在列表中，已忽略" ;;
                     esac
-                done ;;
-            s)
-                changes=""
-                for proto in 1 2 3 4 5; do
-                    local from to
-                    from=$(_chain_assign_get "$orig_assign" "$proto")
-                    to=$(_chain_assign_get "$cur_assign" "$proto")
-                    [[ "${from:-0}" != "${to:-0}" ]] && changes+="$(_chain_proto_name "$proto")：$(_chain_exit_text "${from:-0}") → $(_chain_exit_text "${to:-0}")"$'\n'
                 done
-                for ((i = 1; i <= 3; i++)); do
-                    [[ "${links[$i]}" != "${orig_links[$i]}" ]] \
-                        && changes+="落地$i 链接已更新"$'\n'
+                [[ -z "$todo" ]] && continue
+                for proto in $todo; do
+                    assign=$(_chain_assign_set "$assign" "$proto" 0)
                 done
-                if [[ -z "$changes" && "$count" == "$orig_count" ]]; then
-                    echo "无改动"; return 0
-                fi
-                local missing=0
+                _chain_menu_apply "${todo# }"
+                ;;
+            2)
+                changed=""
                 for proto in 1 2 3 4 5; do
-                    land=$(_chain_assign_get "$cur_assign" "$proto")
-                    if (( ${land:-0} > 0 )) && [[ -z "${links[$land]}" && -z "${existing[$land]}" ]]; then
-                        log_error "$(_chain_proto_name "$proto") 选了落地$land 但该落地没有链接，请按 l 填写"
-                        missing=1
+                    land=$(_chain_assign_get "$assign" "$proto")
+                    if [[ "${land:-0}" == "0" ]]; then
+                        echo "  $proto $(_chain_proto_name "$proto")"
+                        changed="$changed $proto"
                     fi
                 done
-                (( missing )) && continue
-                echo "改动清单:"
-                printf '%s' "$changes" | sed 's/^/  /'
-                read -rp "确认应用？[Y/n]: " ok || ok=n
-                [[ "$ok" =~ ^[nN]$ ]] && continue
-                for i in 1 2 3; do
-                    if (( i <= count )); then
-                        save_state "CHAIN_LINK_$i" "${links[$i]}"
-                    else
-                        save_state "CHAIN_LINK_$i" ""
-                    fi
+                if [[ -z "$changed" ]]; then
+                    echo "所有协议都已走链式"; continue
+                fi
+                local usable=0
+                for ((i = 1; i <= count; i++)); do
+                    [[ -n "${links[$i]}" || -n "${existing[$i]}" ]] && usable=$((usable + 1))
                 done
-                save_state CHAIN_COUNT "$count"
-                save_state CHAIN_ASSIGN "$cur_assign"
-                if [[ "$cur_assign" == '1:0,2:0,3:0,4:0,5:0' ]]; then
-                    save_state CHAIN_ENABLED 0
-                else
-                    save_state CHAIN_ENABLED 1
+                if (( usable == 0 )); then
+                    echo "请先到 3. 管理落地机 添加落地"; continue
                 fi
-                if ! _chain_apply restart; then
-                    log_error "应用失败，已回滚到原配置"
-                    return 1
+                read -rp "输入要开启的编号（可多个，空格分隔，回车取消）: " input || input=""
+                [[ -z "$input" ]] && continue
+                local todo2=""
+                for item in $input; do
+                    case " $changed " in
+                        *" $item "*) todo2="$todo2 $item" ;;
+                        *) log_warn "编号 $item 不在列表中，已忽略" ;;
+                    esac
+                done
+                [[ -z "$todo2" ]] && continue
+                land=1
+                if (( count > 1 )); then
+                    read -rp "走哪台落地 [1-$count，默认 1]: " land || land=1
+                    [[ -z "$land" ]] && land=1
+                    if ! [[ "$land" =~ ^[0-9]+$ ]] || (( land < 1 || land > count )); then
+                        log_warn "落地编号无效，已取消"; continue
+                    fi
                 fi
-                echo "应用结果:"
-                printf '%s' "$changes" | sed 's/$/ 已生效/'
-                land=$(_chain_assign_get "$cur_assign" 4)
-                ip=$(curl -s --max-time 10 --socks5-hostname 127.0.0.1:10808 \
-                    https://api.ipify.org || echo 失败)
-                echo "  hy2 出口: $ip（预期：$(_chain_exit_text "${land:-0}")）"
-                land=$(_chain_assign_get "$cur_assign" 5)
-                ip=$(curl -s --max-time 10 --socks5-hostname 127.0.0.1:10809 \
-                    https://api.ipify.org || echo 失败)
-                echo "  anytls 出口: $ip（预期：$(_chain_exit_text "${land:-0}")）"
-                echo "  cdn-xhttp/cdn-grpc/xhttp-reality 请用客户端连接后访问 ipify 确认"
-                return 0 ;;
-            *) log_warn "无效输入: $cmd" ;;
+                for proto in $todo2; do
+                    assign=$(_chain_assign_set "$assign" "$proto" "$land")
+                done
+                _chain_menu_apply "${todo2# }"
+                ;;
+            3)
+                echo "管理落地机（现有 $count 台，最多 3 台）:"
+                echo "  1. 新增"
+                echo "  2. 修改"
+                echo "  3. 删除"
+                echo "  0. 返回"
+                read -rp "请选择: " sub || sub=0
+                case "$sub" in
+                    1)
+                        if (( count >= 3 )); then
+                            log_warn "最多 3 台落地机"; continue
+                        fi
+                        while true; do
+                            read -rp "落地 $((count + 1)) 节点链接 vless://（回车取消）: " link || link=""
+                            [[ -z "$link" ]] && break
+                            if _chain_validate_link "$link"; then
+                                count=$((count + 1)); links[$count]="$link"
+                                existing[$count]=""
+                                _chain_menu_apply ""
+                                break
+                            fi
+                            log_warn "链接不合格（须 vless:// 且含 @ 和端口），请重新输入"
+                        done
+                        ;;
+                    2)
+                        if (( count == 0 )); then
+                            echo "当前没有落地机"; continue
+                        fi
+                        read -rp "修改哪台落地 [1-$count]: " i || i=""
+                        if ! [[ "$i" =~ ^[0-9]+$ ]] || (( i < 1 || i > count )); then
+                            log_warn "落地编号无效，已取消"; continue
+                        fi
+                        while true; do
+                            read -rp "落地 $i 新链接 vless://（回车取消）: " link || link=""
+                            [[ -z "$link" ]] && break
+                            if _chain_validate_link "$link"; then
+                                links[$i]="$link"; existing[$i]=""
+                                _chain_menu_apply ""
+                                break
+                            fi
+                            log_warn "链接不合格（须 vless:// 且含 @ 和端口），请重新输入"
+                        done
+                        ;;
+                    3)
+                        if (( count == 0 )); then
+                            echo "当前没有落地机"; continue
+                        fi
+                        read -rp "删除哪台落地 [1-$count]: " i || i=""
+                        if ! [[ "$i" =~ ^[0-9]+$ ]] || (( i < 1 || i > count )); then
+                            log_warn "落地编号无效，已取消"; continue
+                        fi
+                        changed=""
+                        for proto in 1 2 3 4 5; do
+                            land=$(_chain_assign_get "$assign" "$proto")
+                            [[ "${land:-0}" == "$i" ]] && changed="$changed $proto"
+                        done
+                        if [[ -n "$changed" ]]; then
+                            local names=""
+                            for proto in $changed; do
+                                names="$names $(_chain_proto_name "$proto")"
+                            done
+                            read -rp "以下协议将改为直连：${names# }，确认？[y/N]: " ok || ok=n
+                            [[ "$ok" =~ ^[yY]$ ]] || continue
+                        fi
+                        for proto in 1 2 3 4 5; do
+                            land=$(_chain_assign_get "$assign" "$proto")
+                            if [[ "${land:-0}" == "$i" ]]; then
+                                assign=$(_chain_assign_set "$assign" "$proto" 0)
+                            elif (( ${land:-0} > i )); then
+                                assign=$(_chain_assign_set "$assign" "$proto" $((land - 1)))
+                            fi
+                        done
+                        for ((n = i; n < count; n++)); do
+                            links[$n]="${links[$((n + 1))]}"
+                            existing[$n]="${existing[$((n + 1))]}"
+                        done
+                        links[$count]=""; existing[$count]=""
+                        count=$((count - 1))
+                        _chain_menu_apply "${changed# }"
+                        ;;
+                    0) ;;
+                    *) log_warn "无效输入: $sub" ;;
+                esac
+                ;;
+            *) log_warn "无效输入: $choice" ;;
         esac
     done
 }
