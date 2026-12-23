@@ -2160,6 +2160,16 @@ done_return() {
     read -rp "按回车继续..." _ || true
 }
 
+
+do_chain_menu() { load_module chain; do_chain_menu_impl; }
+
+# 协议重生成后自动重放链式（幂等，配置无变化不重启）
+_chain_replay_hook() {
+    [[ "$(get_state CHAIN_ENABLED 0)" == "1" ]] || return 0
+    load_module chain
+    apply_chain_if_enabled restart || log_warn "链式重放失败，请检查链式设置"
+}
+
 run_menu_action() {
     local name="$1"
     shift
@@ -2169,7 +2179,7 @@ run_menu_action() {
     # 父进程先跑一次 load_domain_state：不一致告警靠 _DOMAIN_STATE_WARNED
     # 进程级去重，子 shell 继承该标记后不会每个动作重复告警。
     load_domain_state || true
-    ( _load_state_vars; load_domain_state; "$@" ) || {
+    ( _load_state_vars; load_domain_state; "$@"; _rc=$?; [[ "$name" != "链式代理" ]] && _chain_replay_hook; exit $_rc ) || {
         log_warn "${name} 执行失败或中断（上方为错误输出）"
         read -rp "按回车返回菜单..." _pause || true
     }
@@ -4861,6 +4871,7 @@ MENU_ITEMS_3=(
     "Hysteria2|Hysteria2|menu_component_hysteria2|"
     "NaiveProxy|NaiveProxy|menu_component_naive|"
     "mosdns-x|mosdns-x|menu_component_mosdns|"
+    "链式代理|链式代理|do_chain_menu|"
 )
 MENU_CAT_4_TITLE="升级组件"
 MENU_ITEMS_4=(
