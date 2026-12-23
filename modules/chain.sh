@@ -209,7 +209,7 @@ do_chain_menu_impl() {
     echo "协议分配（输入要链式的编号，如 1 3 4 5，未输入的直连；多落地输入 协议:落地，如 3:2；回车确认）:"
         for proto in 1 2 3 4 5; do
             land=$(echo "$assign" | tr ',' '\n' | awk -F: -v p="$proto" '$1==p{print $2}')
-            echo "  $proto $(_chain_proto_name "$proto") -> 落地 ${land:-0}（0=直连）"
+            if [[ "${land:-0}" != "0" ]]; then echo "  $proto $(_chain_proto_name "$proto") -> 落地 $land"; else echo "  $proto $(_chain_proto_name "$proto")"; fi
         done
         read -rp "输入编号（回车保持当前）: " choice
         if [[ -n "$choice" ]]; then
