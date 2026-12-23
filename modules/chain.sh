@@ -440,13 +440,13 @@ do_chain_menu_impl() {
             printf '__RT_SEP__\n'
             for proto in 1 2 3 4 5; do
                 land=$(_chain_assign_get "$assign" "$proto")
-                if [[ "${land:-0}" != "0" ]]; then _c='\033[1;32m'; else _c='\033[1;31m'; fi
+                if [[ "${land:-0}" != "0" ]]; then _c='\033[1;32m'; else _c='\033[0m'; fi
                 printf '%s\x01%s\x01%s\n' "$(printf "${_c}%s\033[0m" "$proto")" \
                     "$(printf "${_c}%s\033[0m" "$(_chain_proto_name "$proto")")" \
                     "$(printf "${_c}%s\033[0m" "$(_chain_exit_text "${land:-0}")")"
             done
-            printf '%s\x01%s\x01%s\n' "$(printf '\033[1;31m-\033[0m')" "$(printf '\033[1;31mvless-reality\033[0m')" "$(printf '\033[1;31m直连（固定）\033[0m')"
-            printf '%s\x01%s\x01%s\n' "$(printf '\033[1;31m-\033[0m')" "$(printf '\033[1;31mnaive\033[0m')" "$(printf '\033[1;31m直连（固定）\033[0m')"
+            printf '%s\x01%s\x01%s\n' "$(printf '\033[0m-\033[0m')" "$(printf '\033[0mvless-reality\033[0m')" "$(printf '\033[0m直连（固定）\033[0m')"
+            printf '%s\x01%s\x01%s\n' "$(printf '\033[0m-\033[0m')" "$(printf '\033[0mnaive\033[0m')" "$(printf '\033[0m直连（固定）\033[0m')"
         } | render_table "4,16,18"
         if (( count == 0 )); then
             echo "  落地机：无"
