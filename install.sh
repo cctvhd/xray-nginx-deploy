@@ -4871,7 +4871,7 @@ MENU_ITEMS_3=(
     "Hysteria2|Hysteria2|menu_component_hysteria2|"
     "NaiveProxy|NaiveProxy|menu_component_naive|"
     "mosdns-x|mosdns-x|menu_component_mosdns|"
-    "链式代理|链式代理|do_chain_menu|"
+    "链式代理|链式代理|do_chain_menu|1"
 )
 MENU_CAT_4_TITLE="升级组件"
 MENU_ITEMS_4=(
