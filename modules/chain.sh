@@ -207,20 +207,19 @@ do_chain_menu_impl() {
     save_state CHAIN_COUNT "$count"
     assign=$(get_state CHAIN_ASSIGN '1:1,2:1,3:1,4:1,5:1')
     while true; do
-        echo "协议分配（编号切换开/关，多落地输入 协议:落地，如 3:2；回车确认）:"
+        echo "协议分配（输入要链式的编号，如 1 3 4 5，未输入的直连；多落地输入 协议:落地，如 3:2；回车确认）:"
         for proto in 1 2 3 4 5; do
             land=$(echo "$assign" | tr ',' '\n' | awk -F: -v p="$proto" '$1==p{print $2}')
             echo "  $proto $(_chain_proto_name "$proto") -> 落地 ${land:-0}（0=直连）"
         done
         read -rp "输入编号: " choice
         [[ -z "$choice" ]] && break
+        assign='1:0,2:0,3:0,4:0,5:0'
         for item in $choice; do
             if [[ "$item" =~ ^([1-5]):([0-3])$ ]]; then
                 proto=${BASH_REMATCH[1]}; land=${BASH_REMATCH[2]}
             elif [[ "$item" =~ ^[1-5]$ ]]; then
-                proto=$item
-                cur=$(echo "$assign" | tr ',' '\n' | awk -F: -v p="$proto" '$1==p{print $2}')
-                [[ "${cur:-0}" == "0" ]] && land=1 || land=0
+                proto=$item; land=1
             else
                 log_warn "忽略无效输入: $item"; continue
             fi
