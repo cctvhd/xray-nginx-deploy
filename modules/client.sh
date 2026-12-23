@@ -198,6 +198,31 @@ get_server_ip() {
     log_info "服务器IP: ${SERVER_IP}"
 }
 
+
+# 节点备注链式前缀：自动判断该入站是否走 chain-* 出站，是则备注加 L
+_chain_prefix() {
+    python3 - "$1" <<'PYEOF' 2>/dev/null
+import json,sys
+tag=sys.argv[1]
+try:
+    if tag=='hysteria2':
+        acl=open('/etc/hysteria/config.yaml').read()
+        print('L' if 'chain(all)' in acl else '',end=''); raise SystemExit
+    if tag=='anytls':
+        c=json.load(open('/etc/sing-box/config.json'))
+        print('L' if str(c.get('route',{}).get('final','')).startswith('chain') else '',end=''); raise SystemExit
+    c=json.load(open('/usr/local/etc/xray/config.json'))
+    for r in c.get('routing',{}).get('rules',[]):
+        if tag in (r.get('inboundTag') or []) and str(r.get('outboundTag','')).startswith('chain'):
+            # 跳过 DNS/私有等前置规则，只看最终出口规则（无 port/domain/ip 条件）
+            if not any(k in r for k in ('port','domain','ip')):
+                print('L',end=''); raise SystemExit
+    print('',end='')
+except SystemExit: raise
+except Exception: print('',end='')
+PYEOF
+}
+
 # ── 生成 xhttp CDN 节点链接 ──────────────────────────────────
 gen_xhttp_url() {
     if [[ -z "${XHTTP_DOMAIN:-}" ]] || [[ -z "${XRAY_UUID:-}" ]]; then
@@ -225,7 +250,7 @@ encryption=${VLESS_ENC_PARAM:-none}\
 &host=${XHTTP_DOMAIN}\
 &mode=auto\
 &extra=${XHTTP_EXTRA_CDN_ENC}\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('vless-xhttp-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix vless-xhttp-cdn)cdn-xhttp-${_hn}'))" 2>/dev/null)"
 }
 
 # ── 生成 gRPC CDN 节点链接 ───────────────────────────────────
@@ -244,7 +269,7 @@ encryption=${VLESS_ENC_PARAM:-none}\
 &type=grpc\
 &serviceName=${GRPC_SERVICE_NAME}\
 &mode=gun\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('vless-grpc-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix vless-grpc-cdn)cdn-grpc-${_hn}'))" 2>/dev/null)"
 }
 
 # 该 Reality 槽的 SNI 来源是不是「借公共大站」。0 = 借公共，1 = 用自有域自建。
@@ -313,7 +338,7 @@ path=${path_encoded}\
 &security=reality\
 &sni=${_xhttp_r_sni}\
 &extra=${XHTTP_EXTRA_REALITY_ENC}\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('vless-xhttp-reality-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix vless-xhttp-reality)xhttp-reality-${_hn}'))" 2>/dev/null)"
 }
 
 # ── 生成 Reality 直连节点链接 ────────────────────────────────
@@ -361,7 +386,7 @@ encryption=none\
 &flow=xtls-rprx-vision\
 &type=tcp\
 &spiderX=${spider_encoded}\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('vless-reality-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix reality-direct)reality-${_hn}'))" 2>/dev/null)"
 }
 
 # ── 生成 AnyTLS 节点链接 ─────────────────────────────────────
@@ -383,7 +408,7 @@ security=tls\
 &sni=${ANYTLS_DOMAIN}\
 &alpn=h2\
 &insecure=0\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('anytls-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix anytls)anytls-${_hn}'))" 2>/dev/null)"
 }
 
 # ── 生成 Hysteria2 节点链接 ────────────────────────────────────
@@ -444,7 +469,7 @@ print(urllib.parse.quote(os.environ['ECH_CFG'], safe=''))
     fi
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
-    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('hysteria2-${_hn}'))" 2>/dev/null || echo "hysteria2-${_hn}")"
+    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix hysteria2)hy2-${_hn}'))" 2>/dev/null || echo "$(_chain_prefix hysteria2)hy2-${_hn}")"
 }
 
 # ── 生成 NaiveProxy 节点链接 ───────────────────────────────────
