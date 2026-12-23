@@ -442,10 +442,10 @@ do_chain_menu_impl() {
                 land=$(_chain_assign_get "$assign" "$proto")
                 printf '%s\x01%s\x01%s\n' "$proto" \
                     "$(_chain_proto_name "$proto")" \
-                    "$(_chain_exit_text "${land:-0}")"
+                    "$(if [[ "${land:-0}" != "0" ]]; then printf '\033[1;32m%s\033[0m' "$(_chain_exit_text "$land")"; else printf '\033[1;33m%s\033[0m' "$(_chain_exit_text 0)"; fi)"
             done
-            printf '%s\x01%s\x01%s\n' "-" "vless-reality" "直连（固定）"
-            printf '%s\x01%s\x01%s\n' "-" "naive" "直连（固定）"
+            printf '%s\x01%s\x01%s\n' "-" "vless-reality" "$(printf '\033[1;33m直连（固定）\033[0m')"
+            printf '%s\x01%s\x01%s\n' "-" "naive" "$(printf '\033[1;33m直连（固定）\033[0m')"
         } | render_table "4,16,18"
         if (( count == 0 )); then
             echo "  落地机：无"
