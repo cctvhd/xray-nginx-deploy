@@ -5119,6 +5119,7 @@ main_menu_loop() {
         echo ""
         echo -e "  ${YELLOW}0  一键安装（全流程）${NC}"
         _menu_print_expanded
+        echo -e "  ${WHITE}s  刷新模块缓存${NC}"
         echo -e "  ${WHITE}q  退出${NC}"
         echo -e "  ${WHITE}再次运行: bash <(curl -fsSL ${BASE_URL}/install.sh)${NC}"
         echo ""
@@ -5136,6 +5137,7 @@ main_menu_loop() {
             6) menu_security ;;
             7) menu_status ;;
             8) menu_maintenance ;;
+            s|S) run_menu_action "刷新模块缓存" do_sync_modules ;;
             q|Q) exit 0 ;;
             *)
                 if [[ "$choice" =~ ^[1-8]\.[0-9]+$ ]]; then
