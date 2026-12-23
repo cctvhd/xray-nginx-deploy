@@ -206,14 +206,13 @@ do_chain_menu_impl() {
     done
     save_state CHAIN_COUNT "$count"
     assign=$(get_state CHAIN_ASSIGN '1:1,2:1,3:1,4:1,5:1')
-    while true; do
-        echo "协议分配（输入要链式的编号，如 1 3 4 5，未输入的直连；多落地输入 协议:落地，如 3:2；回车确认）:"
+    echo "协议分配（输入要链式的编号，如 1 3 4 5，未输入的直连；多落地输入 协议:落地，如 3:2；回车确认）:"
         for proto in 1 2 3 4 5; do
             land=$(echo "$assign" | tr ',' '\n' | awk -F: -v p="$proto" '$1==p{print $2}')
             echo "  $proto $(_chain_proto_name "$proto") -> 落地 ${land:-0}（0=直连）"
         done
-        read -rp "输入编号: " choice
-        [[ -z "$choice" ]] && break
+        read -rp "输入编号（回车保持当前）: " choice
+        if [[ -n "$choice" ]]; then
         assign='1:0,2:0,3:0,4:0,5:0'
         for item in $choice; do
             if [[ "$item" =~ ^([1-5]):([0-3])$ ]]; then
@@ -226,7 +225,7 @@ do_chain_menu_impl() {
             assign=$(echo "$assign" | tr ',' '\n' | awk -F: -v p="$proto" -v l="$land" \
                 '$1==p{$2=l} {printf "%s%s:%s", (NR>1?",":""), $1, $2}')
         done
-    done
+        fi
     save_state CHAIN_ASSIGN "$assign"
     save_state CHAIN_ENABLED 1
     cp /usr/local/etc/xray/config.json \
