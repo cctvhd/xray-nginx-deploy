@@ -447,7 +447,7 @@ do_chain_menu_impl() {
             done
             printf '%s\x01%s\x01%s\n' "$(printf '\033[0m-\033[0m')" "$(printf '\033[0mvless-reality\033[0m')" "$(printf '\033[0m直连（固定）\033[0m')"
             printf '%s\x01%s\x01%s\n' "$(printf '\033[0m-\033[0m')" "$(printf '\033[0mnaive\033[0m')" "$(printf '\033[0m直连（固定）\033[0m')"
-        } | render_table "4,16,18"
+        } | render_table "6,22,24"
         if (( count == 0 )); then
             echo "  落地机：无"
         else
