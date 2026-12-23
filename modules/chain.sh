@@ -463,10 +463,10 @@ do_chain_menu_impl() {
         echo "  1. 关闭链式（改为直连）"
         echo "  2. 开启链式"
         echo "  3. 管理落地机"
-        echo "  0. 返回"
+        echo "  q. 返回"
         read -rp "请选择: " choice || return 0
         case "$choice" in
-            0) return 0 ;;
+            q|Q|0) return 0 ;;
             1)
                 changed=""
                 for proto in 1 2 3 4 5; do
@@ -541,7 +541,7 @@ do_chain_menu_impl() {
                 echo "  1. 新增"
                 echo "  2. 修改"
                 echo "  3. 删除"
-                echo "  0. 返回"
+                echo "  q. 返回"
                 read -rp "请选择: " sub || sub=0
                 case "$sub" in
                     1)
@@ -616,7 +616,7 @@ do_chain_menu_impl() {
                         count=$((count - 1))
                         _chain_menu_apply "${changed# }"
                         ;;
-                    0) ;;
+                    q|Q|0) ;;
                     *) log_warn "无效输入: $sub" ;;
                 esac
                 ;;
