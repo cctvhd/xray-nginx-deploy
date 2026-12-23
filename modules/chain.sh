@@ -444,6 +444,7 @@ do_chain_menu_impl() {
                 printf '%s\x01%s\x01%s\n' "$(printf "${_c}%s\033[0m" "$proto")" \
                     "$(printf "${_c}%s\033[0m" "$(_chain_proto_name "$proto")")" \
                     "$(printf "${_c}%s\033[0m" "$(_chain_exit_text "${land:-0}")")"
+                printf '\x01\x01\n'
             done
             printf '%s\x01%s\x01%s\n' "$(printf '\033[0m-\033[0m')" "$(printf '\033[0mvless-reality\033[0m')" "$(printf '\033[0m直连（固定）\033[0m')"
             printf '%s\x01%s\x01%s\n' "$(printf '\033[0m-\033[0m')" "$(printf '\033[0mnaive\033[0m')" "$(printf '\033[0m直连（固定）\033[0m')"
