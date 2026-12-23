@@ -1413,7 +1413,7 @@ load_module() {
     local module="$1"
     local cached_path="${LOCAL_MODULES_DIR}/${module}.sh"
     local local_path="${MODULES_DIR}/${module}.sh"
-    local remote_url="${BASE_URL}/modules/${module}.sh"
+    local remote_url="${BASE_URL}/modules/${module}.sh?t=$(date +%s)"
     local first_line
 
     # curl 模式（bash <(curl ...)）：MODULES_DIR 不是真实目录，强制从远程拉取最新模块
@@ -1507,7 +1507,7 @@ sync_modules() {
     for module in "${ALL_MODULES[@]}"; do
         local cached_path="${LOCAL_MODULES_DIR}/${module}.sh"
         local local_path="${MODULES_DIR}/${module}.sh"
-        local remote_url="${BASE_URL}/modules/${module}.sh"
+        local remote_url="${BASE_URL}/modules/${module}.sh?t=$(date +%s)"
         echo -n "  ${module}.sh ... "
         # 先删旧缓存：即便本次拉取失败也不残留过期模块文件
         rm -f "$cached_path"
