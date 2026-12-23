@@ -207,16 +207,16 @@ tag=sys.argv[1]
 try:
     if tag=='hysteria2':
         acl=open('/etc/hysteria/config.yaml').read()
-        print('L' if 'chain(all)' in acl else '',end=''); raise SystemExit
+        print('L-' if 'chain(all)' in acl else '',end=''); raise SystemExit
     if tag=='anytls':
         c=json.load(open('/etc/sing-box/config.json'))
-        print('L' if str(c.get('route',{}).get('final','')).startswith('chain') else '',end=''); raise SystemExit
+        print('L-' if str(c.get('route',{}).get('final','')).startswith('chain') else '',end=''); raise SystemExit
     c=json.load(open('/usr/local/etc/xray/config.json'))
     for r in c.get('routing',{}).get('rules',[]):
         if tag in (r.get('inboundTag') or []) and str(r.get('outboundTag','')).startswith('chain'):
             # 跳过 DNS/私有等前置规则，只看最终出口规则（无 port/domain/ip 条件）
             if not any(k in r for k in ('port','domain','ip')):
-                print('L',end=''); raise SystemExit
+                print('L-',end=''); raise SystemExit
     print('',end='')
 except SystemExit: raise
 except Exception: print('',end='')
