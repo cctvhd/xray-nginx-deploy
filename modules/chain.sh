@@ -92,7 +92,7 @@ for o in c.get('outbounds', []):
     if not m:
         continue
     try:
-        v = o['settings']['vnext'][0]
+        v = o['settings'].get('vnext', [o['settings']])[0]
         ss = o.get('streamSettings', {})
         print(m.group(1), v.get('address', ''), v.get('port', ''),
               ss.get('network', ''), ss.get('security', ''))
@@ -182,8 +182,8 @@ def parse_link(link, tag):
             except Exception: pass
         ss['xhttpSettings'] = xs
     return {'tag': tag, 'protocol': 'vless',
-            'settings': {'vnext': [{'address': u.hostname, 'port': u.port or 443,
-                          'users': [{'id': u.username, 'encryption': 'none'}]}]},
+            'settings': {'address': u.hostname, 'port': u.port or 443,
+                         'id': u.username, 'encryption': 'none'},
             'streamSettings': ss,
             'sockopt': {'domainStrategy': 'UseIP',
                         'happyEyeballs': {'tryDelayMs': 250, 'prioritizeIPv6': True,
