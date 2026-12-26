@@ -199,25 +199,43 @@ get_server_ip() {
 }
 
 
-# 节点备注链式前缀：自动判断该入站是否走 chain-* 出站，是则备注加 L
-_chain_prefix() {
+# 节点备注落地前缀：自动判断该入站最终出口，链式则加落地简称-
+# 简称来源：chain-N 读 state 中落地链接备注（#FL 等）；chain-<名称> 按名称推导
+# 推导规则：两个单词取首字母大写（alwaysdata=AD），一个单词取前两字母大写（altare=AL）
+_landing_prefix() {
     python3 - "$1" <<'PYEOF' 2>/dev/null
-import json,sys
+import json,sys,re
 tag=sys.argv[1]
+def xray_outbound(inbound):
+    c=json.load(open('/usr/local/etc/xray/config.json'))
+    for r in c.get('routing',{}).get('rules',[]):
+        if inbound in (r.get('inboundTag') or []) and not any(k in r for k in ('port','domain','ip')):
+            return str(r.get('outboundTag',''))
+    return ''
 try:
     if tag=='hysteria2':
         acl=open('/etc/hysteria/config.yaml').read()
-        print('L-' if 'chain(all)' in acl else '',end=''); raise SystemExit
-    if tag=='anytls':
+        out=xray_outbound('socks-chain') if 'chain(all)' in acl else ''
+    elif tag=='anytls':
         c=json.load(open('/etc/sing-box/config.json'))
-        print('L-' if str(c.get('route',{}).get('final','')).startswith('chain') else '',end=''); raise SystemExit
-    c=json.load(open('/usr/local/etc/xray/config.json'))
-    for r in c.get('routing',{}).get('rules',[]):
-        if tag in (r.get('inboundTag') or []) and str(r.get('outboundTag','')).startswith('chain'):
-            # 跳过 DNS/私有等前置规则，只看最终出口规则（无 port/domain/ip 条件）
-            if not any(k in r for k in ('port','domain','ip')):
-                print('L-',end=''); raise SystemExit
-    print('',end='')
+        out=xray_outbound('socks-chain-anytls') if str(c.get('route',{}).get('final','')).startswith('chain') else ''
+    else:
+        out=xray_outbound(tag)
+    if not out.startswith('chain'):
+        print('',end=''); raise SystemExit
+    m=re.fullmatch(r'chain-(\d+)',out)
+    if m:
+        state=open('/etc/xray-deploy/config.env').read()
+        lm=re.search(r"^CHAIN_LINK_"+m.group(1)+r"='?[^'\n]*#([^'\s]+)",state,re.M)
+        name=lm.group(1) if lm else ''
+        abbr=re.split(r'[-_]',name)[0].upper() if name else 'CH'
+        print(abbr+'-',end=''); raise SystemExit
+    name=out[6:].split('-cdn')[0]
+    known={'alwaysdata':'AD','dockerfleet':'DF','finland':'FL'}
+    if name in known: abbr=known[name]
+    elif '-' in name: abbr=''.join(w[0] for w in name.split('-') if w).upper()
+    else: abbr=name[:2].upper()
+    print(abbr+'-',end='')
 except SystemExit: raise
 except Exception: print('',end='')
 PYEOF
@@ -250,7 +268,7 @@ encryption=${VLESS_ENC_PARAM:-none}\
 &host=${XHTTP_DOMAIN}\
 &mode=auto\
 &extra=${XHTTP_EXTRA_CDN_ENC}\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix vless-xhttp-cdn)cdn-xhttp-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_landing_prefix vless-xhttp-cdn)cdn-xhttp'))" 2>/dev/null)"
 }
 
 # ── 生成 gRPC CDN 节点链接 ───────────────────────────────────
@@ -269,7 +287,7 @@ encryption=${VLESS_ENC_PARAM:-none}\
 &type=grpc\
 &serviceName=${GRPC_SERVICE_NAME}\
 &mode=gun\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix vless-grpc-cdn)cdn-grpc-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_landing_prefix vless-grpc-cdn)cdn-grpc'))" 2>/dev/null)"
 }
 
 # 该 Reality 槽的 SNI 来源是不是「借公共大站」。0 = 借公共，1 = 用自有域自建。
@@ -338,7 +356,7 @@ path=${path_encoded}\
 &security=reality\
 &sni=${_xhttp_r_sni}\
 &extra=${XHTTP_EXTRA_REALITY_ENC}\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix vless-xhttp-reality)xhttp-reality-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_landing_prefix vless-xhttp-reality)xhttp-reality'))" 2>/dev/null)"
 }
 
 # ── 生成 Reality 直连节点链接 ────────────────────────────────
@@ -386,7 +404,7 @@ encryption=none\
 &flow=xtls-rprx-vision\
 &type=tcp\
 &spiderX=${spider_encoded}\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix reality-direct)reality-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_landing_prefix reality-direct)reality'))" 2>/dev/null)"
 }
 
 # ── 生成 AnyTLS 节点链接 ─────────────────────────────────────
@@ -408,7 +426,7 @@ security=tls\
 &sni=${ANYTLS_DOMAIN}\
 &alpn=h2\
 &insecure=0\
-#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix anytls)anytls-${_hn}'))" 2>/dev/null)"
+#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_landing_prefix anytls)anytls'))" 2>/dev/null)"
 }
 
 # ── 生成 Hysteria2 节点链接 ────────────────────────────────────
@@ -469,7 +487,7 @@ print(urllib.parse.quote(os.environ['ECH_CFG'], safe=''))
     fi
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
-    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_chain_prefix hysteria2)hy2-${_hn}'))" 2>/dev/null || echo "$(_chain_prefix hysteria2)hy2-${_hn}")"
+    HYSTERIA2_URL="hysteria2://${password_encoded}@${HYSTERIA2_DOMAIN}:$(get_state HYSTERIA2_PORT 443)?${extra_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('$(_landing_prefix hysteria2)hy2'))" 2>/dev/null || echo "$(_landing_prefix hysteria2)hy2")"
 }
 
 # ── 生成 NaiveProxy 节点链接 ───────────────────────────────────
@@ -488,7 +506,7 @@ print(urllib.parse.quote(sys.argv[1], safe=''))
     [[ -n "${NAIVE_PROBE_LINK:-}" ]] && naive_params+="&probe-resistance=${NAIVE_PROBE_LINK}.${NAIVE_DOMAIN}"
     local _hn
     _hn=$(hostname -s 2>/dev/null || echo "server")
-    NAIVE_URL="naive+https://${NAIVE_USER}:${pass_encoded}@${NAIVE_DOMAIN}:443?${naive_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('naive-${_hn}'))" 2>/dev/null || echo "naive-${_hn}")"
+    NAIVE_URL="naive+https://${NAIVE_USER}:${pass_encoded}@${NAIVE_DOMAIN}:443?${naive_params}#$(python3 -c "import urllib.parse; print(urllib.parse.quote('naive'))" 2>/dev/null || echo "naive")"
 }
 
 # ── 生成机场风格订阅文件 ─────────────────────────────────────
