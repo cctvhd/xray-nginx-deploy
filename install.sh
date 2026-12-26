@@ -30,7 +30,7 @@ GEOSITE_CN_EXCEPTION_DOMAINS=(gstatic.com googleapis.com gvt2.com)
 # GitHub: https://github.com/cctvhd/xray-nginx-deploy
 # ============================================================
 
-BASE_URL="https://raw.githubusercontent.com/cctvhd/xray-nginx-deploy/dev"
+BASE_URL="https://raw.githubusercontent.com/cctvhd/xray-nginx-deploy/main"
 # curl 模式下 BASH_SOURCE 是 /dev/fd/63 之类 (甚至为空), dirname 会算出
 # 当前目录, 若恰在仓库目录里运行就会误判成本地 git 模式去 cp 本地模块。
 # 只有 BASH_SOURCE 是真实文件时才认本地 modules 目录。
